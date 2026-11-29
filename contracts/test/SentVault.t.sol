@@ -80,8 +80,13 @@ contract MockPoolManager {
 contract MockHookSettlement {
     mapping(bytes32 => uint256) public pending;
     mapping(bytes32 => address) public quoteOf;
+    mapping(bytes32 => address) public poolCreator;
 
     receive() external payable {}
+
+    function setCreator(bytes32 poolId, address c) external {
+        poolCreator[poolId] = c;
+    }
 
     function credit(bytes32 poolId, address quote, uint256 amount) external payable {
         quoteOf[poolId] = quote;
@@ -197,6 +202,7 @@ contract SentVaultTest is Test {
             hooks: address(hook)
         });
         poolId = keccak256(abi.encode(tokenKey));
+        hook.setCreator(poolId, creator);
 
         vault.initialize(SentVault.VaultInitParams({
             poolManager: address(pm),

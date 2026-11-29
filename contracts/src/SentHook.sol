@@ -6,6 +6,7 @@ import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {
     Currency,
     PoolId,
@@ -68,6 +69,7 @@ contract SentHook is IHooks, ISentHookSettlement, Ownable2Step {
     error UnknownPool();
     error LiquidityLockedPermanently();
     error ExactOutNotSupported();
+    error PartialFillNotSupported();
     error FeeOutOfBounds();
     error FeeCannotIncrease();
     error FeeAlreadyLocked();
@@ -140,6 +142,10 @@ contract SentHook is IHooks, ISentHookSettlement, Ownable2Step {
 
     function isGraduated(PoolId id) external view returns (bool) {
         return pools[id].graduated;
+    }
+
+    function poolCreator(bytes32 poolIdRaw) external view override returns (address) {
+        return pools[PoolId.wrap(poolIdRaw)].creator;
     }
 
     function previewFeePips(PoolId id, bool isBuy)
@@ -240,7 +246,7 @@ contract SentHook is IHooks, ISentHookSettlement, Ownable2Step {
             if (vaultFee > 0) pendingVaultFees[id] += vaultFee;
         }
 
-        return (IHooks.beforeSwap.selector, toBeforeSwapDelta(int128(int256(totalFee)), 0), 0);
+        return (IHooks.beforeSwap.selector, toBeforeSwapDelta(SafeCast.toInt128(int256(totalFee)), 0), 0);
     }
 
     function afterSwap(
@@ -286,7 +292,7 @@ contract SentHook is IHooks, ISentHookSettlement, Ownable2Step {
                     IPoolManager(poolManager).take(Currency.wrap(s.quote), address(this), totalFee);
                     if (protoFee > 0) pendingProtocolFees[s.quote] += protoFee;
                     if (vaultFee > 0) pendingVaultFees[id] += vaultFee;
-                    hookDeltaUnspecified = int128(int256(totalFee));
+                    hookDeltaUnspecified = SafeCast.toInt128(int256(totalFee));
                 }
             }
         }
@@ -294,7 +300,9 @@ contract SentHook is IHooks, ISentHookSettlement, Ownable2Step {
         uint256 quoteVol;
         uint256 tokenVol;
         if (isBuy) {
-            quoteVol = uint256(-params.amountSpecified);
+            uint256 requestedIn = uint256(-params.amountSpecified);
+            int128 qSigned = s.tokenIs0 ? amt1 : amt0;
+            uint256 poolQuoteIn = qSigned < 0 ? uint256(uint128(-qSigned)) : 0;
             int128 tokSigned = s.tokenIs0 ? amt0 : amt1;
             tokenVol = tokSigned > 0 ? uint256(uint128(tokSigned)) : 0;
             if (sender != s.vault && sender != protocolFeeVault) {
@@ -303,11 +311,16 @@ contract SentHook is IHooks, ISentHookSettlement, Ownable2Step {
                     cPips = 0;
                     sPips = 0;
                 }
-                protoFee = Math.mulDiv(quoteVol, pPips, FEE_DENOMINATOR);
-                vaultFee = Math.mulDiv(quoteVol, uint256(cPips) + uint256(sPips), FEE_DENOMINATOR);
+                protoFee = Math.mulDiv(requestedIn, pPips, FEE_DENOMINATOR);
+                vaultFee = Math.mulDiv(requestedIn, uint256(cPips) + uint256(sPips), FEE_DENOMINATOR);
+                if (poolQuoteIn + protoFee + vaultFee < requestedIn) revert PartialFillNotSupported();
+                quoteVol = requestedIn;
+            } else {
+                quoteVol = poolQuoteIn;
             }
         } else {
-            tokenVol = uint256(-params.amountSpecified);
+            int128 tokSigned = s.tokenIs0 ? amt0 : amt1;
+            tokenVol = tokSigned < 0 ? uint256(uint128(-tokSigned)) : 0;
             int128 qSigned = s.tokenIs0 ? amt1 : amt0;
             quoteVol = qSigned > 0 ? uint256(uint128(qSigned)) : 0;
         }

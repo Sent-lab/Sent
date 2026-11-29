@@ -54,6 +54,7 @@ contract SentVault is ISentVault, IUnlockCallback {
     error OnlyPoolManager();
     error RouteNotEnabled();
     error SlippageExceeded(uint256 received, uint256 minOut);
+    error PartialFillNotSupported();
     error NothingToClaim();
     error NativeTransferFailed();
     error ReentrantCall();
@@ -116,6 +117,10 @@ contract SentVault is ISentVault, IUnlockCallback {
         _locked = 0;
     }
 
+    constructor() {
+        _initialized = true;
+    }
+
     receive() external payable {}
 
     function initialize(VaultInitParams calldata p) external {
@@ -156,7 +161,6 @@ contract SentVault is ISentVault, IUnlockCallback {
         creatorTotalBps = uint16(creatorSum);
         buybackBurnBps = p.buybackBurnBps;
         holderBps = p.holderBps;
-        lastUpdateTime = block.timestamp;
     }
 
     function requiresSwapOnFlush() public view returns (bool) {
@@ -229,8 +233,9 @@ contract SentVault is ISentVault, IUnlockCallback {
         bool needsSwap = requiresSwapOnFlush();
         if (needsSwap) {
             address swapper = cfg.permissionlessSwapper();
+            address currentCreator = ISentHookSettlement(hook).poolCreator(poolId);
             if (
-                msg.sender != cfg.keeper() && msg.sender != creator && msg.sender != cfg.owner()
+                msg.sender != cfg.keeper() && msg.sender != currentCreator && msg.sender != cfg.owner()
                     && (swapper == address(0) || msg.sender != swapper)
             ) {
                 revert UnauthorizedFlush();
@@ -243,9 +248,7 @@ contract SentVault is ISentVault, IUnlockCallback {
         // Even if available == 0, allow activating buffered unallocatedDividends once eligibleSupply > 0
         if (available == 0) {
             if (unallocatedDividends > 0 && eligibleSupply > 0) {
-                uint256 buffered = unallocatedDividends;
-                unallocatedDividends = 0;
-                _notifyRewardAmount(buffered);
+                _notifyRewardAmount(0);
             }
             return;
         }
@@ -282,9 +285,11 @@ contract SentVault is ISentVault, IUnlockCallback {
         emit VaultFlushed(poolId, pulled, creatorAllocated, buybackQuote, holderQuote);
 
         if (buybackQuote > 0) {
-            uint256 burned = _swapSingleHop(tokenPoolKey, !tokenIs0, quote, token, buybackQuote, minBuybackOut, DEAD);
+            (uint256 spent, uint256 burned) =
+                _swapSingleHop(tokenPoolKey, !tokenIs0, quote, token, buybackQuote, minBuybackOut, DEAD);
+            if (buybackQuote > spent) pendingQuoteBuffer += (buybackQuote - spent);
             totalTokensBurned += burned;
-            emit BuybackBurned(poolId, buybackQuote, burned);
+            emit BuybackBurned(poolId, spent, burned);
         }
 
         if (holderQuote > 0) {
@@ -292,13 +297,13 @@ contract SentVault is ISentVault, IUnlockCallback {
             if (rewardToken == quote) {
                 rewardReceived = holderQuote;
             } else {
-                rewardReceived = _swapQuoteToReward(holderQuote, minRewardOut);
+                uint256 spent;
+                (spent, rewardReceived) = _swapQuoteToReward(holderQuote, minRewardOut);
+                if (holderQuote > spent) pendingQuoteBuffer += (holderQuote - spent);
             }
             _notifyRewardAmount(rewardReceived);
         } else if (unallocatedDividends > 0 && eligibleSupply > 0) {
-            uint256 buffered = unallocatedDividends;
-            unallocatedDividends = 0;
-            _notifyRewardAmount(buffered);
+            _notifyRewardAmount(0);
         }
     }
 
@@ -327,18 +332,21 @@ contract SentVault is ISentVault, IUnlockCallback {
         emit DividendsClaimed(poolId, msg.sender, rewardToken, amt);
     }
 
-    function _notifyRewardAmount(uint256 amount) internal {
-        if (amount == 0) return;
+    function _notifyRewardAmount(uint256 freshAmount) internal {
+        if (freshAmount > 0) {
+            totalDividendsNotified += freshAmount;
+        }
 
         if (eligibleSupply == 0) {
-            unallocatedDividends += amount;
+            unallocatedDividends += freshAmount;
             return;
         }
 
-        rewardPerTokenStored = rewardPerToken();
-        uint256 totalNew = amount + unallocatedDividends;
+        uint256 totalNew = freshAmount + unallocatedDividends;
+        if (totalNew == 0) return;
         unallocatedDividends = 0;
 
+        rewardPerTokenStored = rewardPerToken();
         if (block.timestamp >= periodFinish) {
             rewardRateScaled = (totalNew * MAGNITUDE) / STREAM_DURATION;
         } else {
@@ -349,8 +357,7 @@ contract SentVault is ISentVault, IUnlockCallback {
 
         lastUpdateTime = block.timestamp;
         periodFinish = block.timestamp + STREAM_DURATION;
-        totalDividendsNotified += totalNew;
-        emit DividendsStreamed(poolId, rewardToken, totalNew, periodFinish);
+        emit DividendsStreamed(poolId, rewardToken, freshAmount, periodFinish);
     }
 
     struct SwapCallbackData {
@@ -362,19 +369,25 @@ contract SentVault is ISentVault, IUnlockCallback {
         address recipient;
     }
 
-    function _swapQuoteToReward(uint256 amountIn, uint256 minOut) internal returns (uint256 amountOut) {
+    function _swapQuoteToReward(uint256 amountIn, uint256 minOut)
+        internal
+        returns (uint256 actualSpent, uint256 amountOut)
+    {
         RouteConfig memory route = ISentFactoryConfig(factory).getRewardRoute(quote, rewardToken);
         if (!route.enabled) revert RouteNotEnabled();
 
         if (!route.hasHop2) {
             bool zfo = Currency.unwrap(route.hop1.currency0) == quote;
-            amountOut = _swapSingleHop(route.hop1, zfo, quote, rewardToken, amountIn, minOut, address(this));
+            (actualSpent, amountOut) = _swapSingleHop(route.hop1, zfo, quote, rewardToken, amountIn, minOut, address(this));
         } else {
             bool zfo1 = Currency.unwrap(route.hop1.currency0) == quote;
             address mid = zfo1 ? Currency.unwrap(route.hop1.currency1) : Currency.unwrap(route.hop1.currency0);
-            uint256 midOut = _swapSingleHop(route.hop1, zfo1, quote, mid, amountIn, 1, address(this));
+            uint256 midOut;
+            (actualSpent, midOut) = _swapSingleHop(route.hop1, zfo1, quote, mid, amountIn, 1, address(this));
             bool zfo2 = Currency.unwrap(route.hop2.currency0) == mid;
-            amountOut = _swapSingleHop(route.hop2, zfo2, mid, rewardToken, midOut, minOut, address(this));
+            uint256 midSpent;
+            (midSpent, amountOut) = _swapSingleHop(route.hop2, zfo2, mid, rewardToken, midOut, minOut, address(this));
+            if (midSpent != midOut) revert PartialFillNotSupported();
         }
     }
 
@@ -386,7 +399,7 @@ contract SentVault is ISentVault, IUnlockCallback {
         uint256 amountIn,
         uint256 minOut,
         address recipient
-    ) internal returns (uint256 amountOut) {
+    ) internal returns (uint256 actualIn, uint256 amountOut) {
         bytes memory res = IPoolManager(poolManager).unlock(
             abi.encode(
                 SwapCallbackData({
@@ -399,7 +412,7 @@ contract SentVault is ISentVault, IUnlockCallback {
                 })
             )
         );
-        amountOut = abi.decode(res, (uint256));
+        (actualIn, amountOut) = abi.decode(res, (uint256, uint256));
         if (amountOut < minOut) revert SlippageExceeded(amountOut, minOut);
     }
 
@@ -436,7 +449,7 @@ contract SentVault is ISentVault, IUnlockCallback {
             IPoolManager(poolManager).take(Currency.wrap(d.tokenOut), d.recipient, actualOut);
         }
 
-        return abi.encode(actualOut);
+        return abi.encode(actualIn, actualOut);
     }
 
     function _payout(address asset, address to, uint256 amount) internal {

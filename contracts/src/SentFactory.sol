@@ -169,6 +169,7 @@ contract SentFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback, ISentFac
         if (
             cfg.tickSpacing <= 0 || cfg.curveSpan <= 0 || cfg.curveSpan % cfg.tickSpacing != 0
                 || cfg.quoteIs0StartTick % cfg.tickSpacing != 0 || cfg.graduationTicks == 0
+                || uint256(cfg.graduationTicks) > uint256(uint24(cfg.curveSpan))
                 || int256(cfg.quoteIs0StartTick) - int256(cfg.curveSpan) < TickMath.MIN_TICK
                 || int256(cfg.quoteIs0StartTick) + int256(cfg.curveSpan) > TickMath.MAX_TICK
         ) {

@@ -83,6 +83,11 @@ contract MockPM {
 
 contract MockRouteFactory {
     mapping(address => mapping(address => RouteConfig)) internal routes;
+    mapping(address => uint256) public maxSwapChunk;
+
+    function setMaxSwapChunk(address q, uint256 cap) external {
+        maxSwapChunk[q] = cap;
+    }
 
     function setRoute(address q, address t, RouteConfig memory r) external {
         routes[q][t] = r;

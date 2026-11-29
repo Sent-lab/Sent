@@ -31,4 +31,5 @@ interface ISentFactoryConfig {
 interface ISentHookSettlement {
     function claimVaultFees(bytes32 poolId) external returns (uint256);
     function collectProtocol(address quote) external returns (uint256);
+    function poolCreator(bytes32 poolId) external view returns (address);
 }

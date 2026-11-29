@@ -33,6 +33,8 @@ contract ProtocolFeeVault is Ownable2Step, ReentrancyGuard, IUnlockCallback {
     error SentPoolNotSet();
     error UnauthorizedBuyback();
     error InsufficientBalance();
+    error ChunkCapExceeded();
+    error PartialFillNotSupported();
     error RouteNotEnabled();
     error SlippageExceeded(uint256 received, uint256 minOut);
     error OnlyPoolManager();
@@ -144,30 +146,49 @@ contract ProtocolFeeVault is Ownable2Step, ReentrancyGuard, IUnlockCallback {
         ) {
             revert UnauthorizedBuyback();
         }
+        if (factory == address(0)) revert CoreNotSet();
         if (sentToken == address(0)) revert SentPoolNotSet();
         if (amountIn == 0 || amountIn > buybackBuffer[quote]) revert InsufficientBalance();
 
+        uint256 chunkCap = ISentFactoryConfig(factory).maxSwapChunk(quote);
+        if (chunkCap > 0 && amountIn > chunkCap) revert ChunkCapExceeded();
+
         buybackBuffer[quote] -= amountIn;
 
+        uint256 actualQuoteSpent = amountIn;
         uint256 sentQuoteAmt = amountIn;
         if (quote != sentQuote) {
             RouteConfig memory route = ISentFactoryConfig(factory).getRewardRoute(quote, sentQuote);
             if (!route.enabled) revert RouteNotEnabled();
             if (!route.hasHop2) {
                 bool zfo = Currency.unwrap(route.hop1.currency0) == quote;
-                sentQuoteAmt = _swapSingleHop(route.hop1, zfo, quote, sentQuote, amountIn, 1, address(this));
+                (actualQuoteSpent, sentQuoteAmt) =
+                    _swapSingleHop(route.hop1, zfo, quote, sentQuote, amountIn, 1, address(this));
             } else {
                 bool zfo1 = Currency.unwrap(route.hop1.currency0) == quote;
                 address mid = zfo1 ? Currency.unwrap(route.hop1.currency1) : Currency.unwrap(route.hop1.currency0);
-                uint256 midOut = _swapSingleHop(route.hop1, zfo1, quote, mid, amountIn, 1, address(this));
+                uint256 midOut;
+                (actualQuoteSpent, midOut) = _swapSingleHop(route.hop1, zfo1, quote, mid, amountIn, 1, address(this));
                 bool zfo2 = Currency.unwrap(route.hop2.currency0) == mid;
-                sentQuoteAmt = _swapSingleHop(route.hop2, zfo2, mid, sentQuote, midOut, 1, address(this));
+                uint256 midSpent;
+                (midSpent, sentQuoteAmt) = _swapSingleHop(route.hop2, zfo2, mid, sentQuote, midOut, 1, address(this));
+                if (midSpent != midOut) revert PartialFillNotSupported();
             }
+            if (amountIn > actualQuoteSpent) buybackBuffer[quote] += (amountIn - actualQuoteSpent);
         }
 
-        sentBurned = _swapSingleHop(sentPoolKey, !sentIs0, sentQuote, sentToken, sentQuoteAmt, minSentOut, DEAD);
+        uint256 sentQuoteSpent;
+        (sentQuoteSpent, sentBurned) =
+            _swapSingleHop(sentPoolKey, !sentIs0, sentQuote, sentToken, sentQuoteAmt, minSentOut, DEAD);
+        if (quote == sentQuote) {
+            if (amountIn > sentQuoteSpent) buybackBuffer[quote] += (amountIn - sentQuoteSpent);
+            actualQuoteSpent = sentQuoteSpent;
+        } else if (sentQuoteSpent != sentQuoteAmt) {
+            revert PartialFillNotSupported();
+        }
+
         totalSentBurned += sentBurned;
-        emit ProtocolSentBurned(quote, amountIn, sentBurned);
+        emit ProtocolSentBurned(quote, actualQuoteSpent, sentBurned);
     }
 
     function withdrawMarketing(address quote, address to, uint256 amount) external onlyOwner nonReentrant {
@@ -203,7 +224,7 @@ contract ProtocolFeeVault is Ownable2Step, ReentrancyGuard, IUnlockCallback {
         uint256 amountIn,
         uint256 minOut,
         address recipient
-    ) internal returns (uint256 amountOut) {
+    ) internal returns (uint256 actualIn, uint256 amountOut) {
         bytes memory res = IPoolManager(poolManager).unlock(
             abi.encode(
                 SwapData({
@@ -216,7 +237,7 @@ contract ProtocolFeeVault is Ownable2Step, ReentrancyGuard, IUnlockCallback {
                 })
             )
         );
-        amountOut = abi.decode(res, (uint256));
+        (actualIn, amountOut) = abi.decode(res, (uint256, uint256));
         if (amountOut < minOut) revert SlippageExceeded(amountOut, minOut);
     }
 
@@ -253,7 +274,7 @@ contract ProtocolFeeVault is Ownable2Step, ReentrancyGuard, IUnlockCallback {
             IPoolManager(poolManager).take(Currency.wrap(d.tokenOut), d.recipient, actualOut);
         }
 
-        return abi.encode(actualOut);
+        return abi.encode(actualIn, actualOut);
     }
 
     function _payout(address asset, address to, uint256 amount) internal {
