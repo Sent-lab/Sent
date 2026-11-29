@@ -1,7 +1,7 @@
-# SENT — one image, five services.
+# SENT v2 — one image, four services (api, indexer, realtime, worker).
 #
 # The services share a workspace and a lockfile, so building them separately
-# would mean five resolutions of the same dependency graph and five chances for
+# would mean four resolutions of the same dependency graph and four chances for
 # them to differ. SERVICE selects the entry point at run time instead.
 #
 # Node runs the TypeScript directly via --experimental-strip-types. There is no
@@ -23,18 +23,13 @@ COPY packages/config/package.json          packages/config/
 COPY packages/contracts/package.json       packages/contracts/
 COPY packages/database/package.json        packages/database/
 COPY packages/economics/package.json       packages/economics/
+COPY packages/observability/package.json   packages/observability/
 COPY packages/realtime/package.json        packages/realtime/
 COPY packages/sdk/package.json             packages/sdk/
-COPY packages/stockback/package.json       packages/stockback/
 COPY services/api/package.json             services/api/
-COPY services/finalizer/package.json       services/finalizer/
 COPY services/indexer/package.json         services/indexer/
 COPY services/realtime/package.json        services/realtime/
-COPY services/stockback/package.json       services/stockback/
 COPY services/worker/package.json          services/worker/
-
-COPY packages/observability/package.json      packages/observability/
-COPY services/keeper/package.json             services/keeper/
 
 # Node 22 strips TypeScript types at runtime, so the production services do not
 # need the root typecheck, test or Turbo toolchain inside their runtime image.
