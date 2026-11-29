@@ -45,6 +45,9 @@ importers:
       '@sent/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@sent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@sent/economics':
         specifier: workspace:*
         version: link:../../packages/economics
@@ -54,9 +57,6 @@ importers:
       '@sent/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
-      '@sent/stockback':
-        specifier: workspace:*
-        version: link:../../packages/stockback
       next:
         specifier: ^15.5.4
         version: 15.5.25(@types/node@26.4.1)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -117,12 +117,6 @@ importers:
         specifier: ^2.56.3
         version: 2.56.3(typescript@5.9.3)
 
-  packages/stockback:
-    dependencies:
-      viem:
-        specifier: ^2.56.3
-        version: 2.56.3(typescript@5.9.3)
-
   services/api:
     dependencies:
       '@resvg/resvg-js':
@@ -156,27 +150,6 @@ importers:
         specifier: ^2.56.3
         version: 2.56.3(typescript@5.9.3)
 
-  services/finalizer:
-    dependencies:
-      '@sent/config':
-        specifier: workspace:*
-        version: link:../../packages/config
-      '@sent/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@sent/database':
-        specifier: workspace:*
-        version: link:../../packages/database
-      '@sent/observability':
-        specifier: workspace:*
-        version: link:../../packages/observability
-      '@sent/stockback':
-        specifier: workspace:*
-        version: link:../../packages/stockback
-      '@sent/stockback-service':
-        specifier: workspace:*
-        version: link:../stockback
-
   services/indexer:
     dependencies:
       '@sent/config':
@@ -204,24 +177,6 @@ importers:
         specifier: ^2.56.3
         version: 2.56.3(typescript@5.9.3)
 
-  services/keeper:
-    dependencies:
-      '@sent/config':
-        specifier: workspace:*
-        version: link:../../packages/config
-      '@sent/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@sent/database':
-        specifier: workspace:*
-        version: link:../../packages/database
-      '@sent/observability':
-        specifier: workspace:*
-        version: link:../../packages/observability
-      viem:
-        specifier: ^2.21.0
-        version: 2.56.3(typescript@5.9.3)
-
   services/realtime:
     dependencies:
       '@sent/config':
@@ -243,86 +198,23 @@ importers:
         specifier: ^8.18.0
         version: 8.21.3
 
-  services/stockback:
-    dependencies:
-      '@sent/stockback':
-        specifier: workspace:*
-        version: link:../../packages/stockback
-      viem:
-        specifier: ^2.56.3
-        version: 2.56.3(typescript@5.9.3)
-
   services/worker:
     dependencies:
       '@sent/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@sent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@sent/database':
         specifier: workspace:*
         version: link:../../packages/database
       '@sent/observability':
         specifier: workspace:*
         version: link:../../packages/observability
-
-  tests/e2e:
-    dependencies:
-      '@sent/api':
-        specifier: workspace:*
-        version: link:../../services/api
-      '@sent/database':
-        specifier: workspace:*
-        version: link:../../packages/database
-      '@sent/finalizer':
-        specifier: workspace:*
-        version: link:../../services/finalizer
-      '@sent/indexer':
-        specifier: workspace:*
-        version: link:../../services/indexer
-      '@sent/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
-      '@sent/stockback':
-        specifier: workspace:*
-        version: link:../../packages/stockback
-      '@sent/worker':
-        specifier: workspace:*
-        version: link:../../services/worker
       viem:
         specifier: ^2.56.3
         version: 2.56.3(typescript@5.9.3)
-
-  tests/integration:
-    dependencies:
-      '@sent/database':
-        specifier: workspace:*
-        version: link:../../packages/database
-      '@sent/realtime':
-        specifier: workspace:*
-        version: link:../../packages/realtime
-      '@sent/realtime-service':
-        specifier: workspace:*
-        version: link:../../services/realtime
-      '@sent/worker':
-        specifier: workspace:*
-        version: link:../../services/worker
-      ws:
-        specifier: ^8.18.0
-        version: 8.21.3
-
-  tests/load:
-    dependencies:
-      '@sent/database':
-        specifier: workspace:*
-        version: link:../../packages/database
-      '@sent/stockback':
-        specifier: workspace:*
-        version: link:../../packages/stockback
-      '@sent/stockback-service':
-        specifier: workspace:*
-        version: link:../../services/stockback
-      '@sent/worker':
-        specifier: workspace:*
-        version: link:../../services/worker
 
 packages:
 

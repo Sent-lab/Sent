@@ -14,10 +14,10 @@
   "dependencies": {
     "@sent/api": "workspace:*",
     "@sent/config": "workspace:*",
+    "@sent/contracts": "workspace:*",
     "@sent/economics": "workspace:*",
     "@sent/realtime": "workspace:*",
     "@sent/sdk": "workspace:*",
-    "@sent/stockback": "workspace:*",
     "next": "^15.5.4",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",

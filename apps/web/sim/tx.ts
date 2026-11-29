@@ -47,7 +47,7 @@ const BUY_DATA =
 function intent(overrides: Partial<WireIntent> = {}): WireIntent {
   return {
     kind: "BUY",
-    chainId: 999,
+    chainId: 99901,
     to: MARKET,
     data: BUY_DATA as `0x${string}`,
     value: "0",
