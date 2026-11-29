@@ -4,6 +4,11 @@
 
 export const sentVaultAbi = [
   {
+    "type": "constructor",
+    "inputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
     "type": "receive",
     "stateMutability": "payable"
   },
@@ -931,6 +936,11 @@ export const sentVaultAbi = [
   {
     "type": "error",
     "name": "OnlyToken",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "PartialFillNotSupported",
     "inputs": []
   },
   {

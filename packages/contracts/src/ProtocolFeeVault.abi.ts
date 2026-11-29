@@ -810,6 +810,11 @@ export const protocolFeeVaultAbi = [
   },
   {
     "type": "error",
+    "name": "ChunkCapExceeded",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "CoreNotSet",
     "inputs": []
   },
@@ -854,6 +859,11 @@ export const protocolFeeVaultAbi = [
         "internalType": "address"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "PartialFillNotSupported",
+    "inputs": []
   },
   {
     "type": "error",

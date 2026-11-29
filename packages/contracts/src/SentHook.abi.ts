@@ -750,6 +750,25 @@ export const sentHookAbi = [
   },
   {
     "type": "function",
+    "name": "poolCreator",
+    "inputs": [
+      {
+        "name": "poolIdRaw",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "poolManager",
     "inputs": [],
     "outputs": [
@@ -1402,8 +1421,29 @@ export const sentHookAbi = [
   },
   {
     "type": "error",
+    "name": "PartialFillNotSupported",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "PoolMustHaveZeroLpFee",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SafeCastOverflowedIntDowncast",
+    "inputs": [
+      {
+        "name": "bits",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "value",
+        "type": "int256",
+        "internalType": "int256"
+      }
+    ]
   },
   {
     "type": "error",
