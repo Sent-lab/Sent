@@ -174,58 +174,43 @@ export interface TradePoint {
   readonly notional: bigint;
 }
 
-/** Trades in a half-open window, in execution order. */
 export async function listTradesInRange(
   db: Db,
-  market: string,
+  poolId: string,
   fromTimestamp: number,
   toTimestamp: number,
 ): Promise<TradePoint[]> {
   const rows = await db.query<Record<string, unknown>>(
-    `SELECT timestamp, price_after, notional FROM trades
-     WHERE market = $1 AND timestamp >= $2 AND timestamp < $3
+    `SELECT timestamp, price_wad, quote_amount FROM swaps
+     WHERE pool_id = $1 AND timestamp >= $2 AND timestamp < $3
      ORDER BY block_number, log_index`,
-    [toBytes(market), fromTimestamp, toTimestamp],
+    [toBytes(poolId), fromTimestamp, toTimestamp],
   );
 
   return rows.map((r) => ({
     timestamp: Number(big(r.timestamp, "timestamp")),
-    priceAfter: big(r.price_after, "price_after"),
-    notional: big(r.notional, "notional"),
+    priceAfter: big(r.price_wad, "price_wad"),
+    notional: big(r.quote_amount, "quote_amount"),
   }));
 }
 
-/**
- * Price left behind by the last trade before a timestamp.
- *
- * A candle opens where the market already was, not where its first trade landed.
- * Without this a quiet period would render as a gap and every bucket would open
- * at a price that had already moved.
- */
 export async function priceBefore(
   db: Db,
-  market: string,
+  poolId: string,
   timestamp: number,
 ): Promise<bigint | null> {
   const row = await db.queryOne<Record<string, unknown>>(
-    `SELECT price_after FROM trades
-     WHERE market = $1 AND timestamp < $2
+    `SELECT price_wad FROM swaps
+     WHERE pool_id = $1 AND timestamp < $2
      ORDER BY block_number DESC, log_index DESC LIMIT 1`,
-    [toBytes(market), timestamp],
+    [toBytes(poolId), timestamp],
   );
-  return row === null ? null : big(row.price_after, "price_after");
+  return row === null ? null : big(row.price_wad, "price_wad");
 }
 
-/**
- * Write candles, replacing whatever was there.
- *
- * Replace, never accumulate. An aggregation that added to the existing row would
- * double every value on a retry, and retries are normal queue behaviour rather
- * than an exception.
- */
 export async function upsertCandles(
   db: Db,
-  market: string,
+  poolId: string,
   candles: readonly {
     intervalSeconds: number;
     bucket: number;
@@ -239,14 +224,14 @@ export async function upsertCandles(
 ): Promise<void> {
   for (const c of candles) {
     await db.query(
-      `INSERT INTO candles (market, interval_s, bucket, open, high, low, close, volume, trade_count)
+      `INSERT INTO candles (pool_id, interval_s, bucket, open, high, low, close, volume, trade_count)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-       ON CONFLICT (market, interval_s, bucket) DO UPDATE SET
+       ON CONFLICT (pool_id, interval_s, bucket) DO UPDATE SET
          open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
          close = EXCLUDED.close, volume = EXCLUDED.volume,
          trade_count = EXCLUDED.trade_count`,
       [
-        toBytes(market),
+        toBytes(poolId),
         c.intervalSeconds,
         c.bucket,
         c.open.toString(),
@@ -270,26 +255,19 @@ export interface CandleRow {
   readonly tradeCount: number;
 }
 
-/**
- * Read candles for one interval, oldest first.
- *
- * The LIMIT takes the NEWEST rows and the result is then reversed, because a
- * chart wants the most recent window in chronological order. Ordering ascending
- * and limiting would return the market's first hour forever.
- */
 export async function listCandles(
   db: Db,
-  market: string,
+  poolId: string,
   intervalSeconds: number,
   limit: number,
 ): Promise<CandleRow[]> {
   const rows = await db.query<Record<string, unknown>>(
     `SELECT bucket, open, high, low, close, volume, trade_count
      FROM candles
-     WHERE market = $1 AND interval_s = $2
+     WHERE pool_id = $1 AND interval_s = $2
      ORDER BY bucket DESC
      LIMIT $3`,
-    [toBytes(market), intervalSeconds, Math.max(1, Math.min(limit, 1000))],
+    [toBytes(poolId), intervalSeconds, Math.max(1, Math.min(limit, 1000))],
   );
 
   return rows
@@ -305,127 +283,6 @@ export async function listCandles(
     .reverse();
 }
 
-// ---------------------------------------------------------------------------
-// Reconciliation
-// ---------------------------------------------------------------------------
-
-/** Balances as the projection currently believes them. */
-export async function listBalances(
-  db: Db,
-  market: string,
-): Promise<{ account: `0x${string}`; balance: bigint }[]> {
-  const rows = await db.query<Record<string, unknown>>(
-    "SELECT account, balance FROM balances WHERE market = $1 ORDER BY account",
-    [toBytes(market)],
-  );
-  return rows.map((r) => ({
-    account: addr(r.account, "account"),
-    balance: big(r.balance, "balance"),
-  }));
-}
-
-/**
- * Balances recomputed from the event log.
- *
- * This is the derived truth. `balances` is a running total maintained during
- * ingestion, and a running total is exactly the kind of value that drifts — one
- * missed event and it is wrong forever, with nothing to notice it.
- */
-export async function foldBalancesFromEvents(
-  db: Db,
-  market: string,
-): Promise<{ account: `0x${string}`; balance: bigint }[]> {
-  const rows = await db.query<Record<string, unknown>>(
-    `SELECT account, SUM(delta)::TEXT AS balance
-     FROM balance_events WHERE market = $1
-     GROUP BY account HAVING SUM(delta) <> 0
-     ORDER BY account`,
-    [toBytes(market)],
-  );
-  return rows.map((r) => ({
-    account: addr(r.account, "account"),
-    balance: big(r.balance, "balance"),
-  }));
-}
-
-export async function setBalance(
-  db: Db,
-  market: string,
-  account: string,
-  balance: bigint,
-  lastBlock: bigint,
-): Promise<void> {
-  if (balance === 0n) {
-    await db.query("DELETE FROM balances WHERE market = $1 AND account = $2", [
-      toBytes(market),
-      toBytes(account),
-    ]);
-    return;
-  }
-
-  await db.query(
-    `INSERT INTO balances (market, account, balance, last_block)
-     VALUES ($1,$2,$3,$4)
-     ON CONFLICT (market, account) DO UPDATE SET
-       balance = EXCLUDED.balance, last_block = EXCLUDED.last_block`,
-    [toBytes(market), toBytes(account), balance.toString(), lastBlock.toString()],
-  );
-}
-
-/**
- * Record drift found by reconciliation.
- *
- * Kept even when repaired. A worker that quietly fixes the projection destroys
- * the only evidence that ingestion produced a wrong value, and repeated drift on
- * one market is a bug rather than noise.
- */
-export async function recordFinding(
-  db: Db,
-  f: {
-    kind: string;
-    market: string | null;
-    subject: string;
-    expected: string;
-    observed: string;
-    repaired: boolean;
-    foundAt: number;
-  },
-): Promise<void> {
-  await db.query(
-    `INSERT INTO reconciliation_findings (kind, market, subject, expected, observed, repaired, found_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-    [
-      f.kind,
-      f.market === null ? null : toBytes(f.market),
-      f.subject,
-      f.expected,
-      f.observed,
-      f.repaired,
-      f.foundAt,
-    ],
-  );
-}
-
-export async function listFindings(
-  db: Db,
-  limit: number,
-): Promise<{ kind: string; subject: string; expected: string; observed: string; repaired: boolean }[]> {
-  const rows = await db.query<Record<string, unknown>>(
-    `SELECT kind, subject, expected, observed, repaired FROM reconciliation_findings
-     ORDER BY found_at DESC LIMIT $1`,
-    [Math.max(1, Math.min(limit, 500))],
-  );
-
-  return rows.map((r) => ({
-    kind: String(r.kind),
-    subject: String(r.subject),
-    expected: String(r.expected),
-    observed: String(r.observed),
-    repaired: Boolean(r.repaired),
-  }));
-}
-
-/** Block numbers missing from an indexed range — a gap the projection cannot see. */
 export async function findBlockGaps(
   db: Db,
   fromBlock: bigint,
@@ -442,15 +299,16 @@ export async function findBlockGaps(
   return rows.map((r) => big(r.missing, "missing_block"));
 }
 
-/** Every market, for workers that sweep all of them. */
 export async function listAllMarkets(
   db: Db,
-): Promise<{ market: `0x${string}`; launchedAt: number }[]> {
+): Promise<{ poolId: `0x${string}`; vault: `0x${string}` | null; quote: `0x${string}`; launchedAt: number }[]> {
   const rows = await db.query<Record<string, unknown>>(
-    "SELECT market, launched_at FROM markets ORDER BY market",
+    "SELECT pool_id, vault, quote, launched_at FROM markets ORDER BY launched_at DESC",
   );
   return rows.map((r) => ({
-    market: addr(r.market, "market"),
+    poolId: `0x${Buffer.from(r.pool_id as Uint8Array).toString("hex")}` as `0x${string}`,
+    vault: r.vault === null ? null : addr(r.vault, "vault"),
+    quote: addr(r.quote, "quote"),
     launchedAt: Number(big(r.launched_at, "launched_at")),
   }));
 }
