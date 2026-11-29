@@ -17,21 +17,14 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 const ARTIFACT_DIR = "contracts/out";
 const OUT_DIR = "packages/contracts/src";
 
-/** Contracts whose ABI is part of the public surface. */
+/** Contracts whose ABI is part of the public surface (SENT v2 on Elysium 99901). */
 const EXPORTED = [
-  "LaunchpadFactory",
-  "LaunchMarket",
-  "LaunchToken",
-  "FeeVault",
-  "ReferencePriceAdapter",
-  "GraduationRouter",
-  "PermanentLiquidityLock",
-  "HolderRewardVault",
-  "XStockRegistry",
-  "WrappedXStock",
-  "WrappedXStockFactory",
-  "PythAggregatorShim",
-  "ChainlinkTokenizedAssetAggregatorShim",
+  "SentFactory",
+  "SentHook",
+  "SentToken",
+  "SentVault",
+  "ProtocolFeeVault",
+  "SentRouter",
 ] as const;
 
 interface Artifact {
