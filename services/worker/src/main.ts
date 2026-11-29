@@ -19,8 +19,20 @@ async function main(): Promise<void> {
 
   const db = new Database(dbConfig);
   const log = createLogger({ service: "worker" });
-  const metrics = createWorkerRegistry();
-  const runner = new JobRunner(db, registerHandlers(db));
+  const runner = new JobRunner(db);
+  for (const [kind, handler] of registerHandlers(db)) {
+    runner.register(kind, handler);
+  }
+  const metrics = createWorkerRegistry({
+    claimed: () => runner.metrics.claimed,
+    succeeded: () => runner.metrics.succeeded,
+    retried: () => runner.metrics.retried,
+    deadLettered: () => runner.metrics.deadLettered,
+    unknownKind: () => runner.metrics.unknownKind,
+    handlerMs: () => runner.metrics.handlerMs,
+    pending: () => 0,
+    dead: () => 0,
+  });
 
   const operations = await serveOperations({
     port: Number(process.env.WORKER_METRICS_PORT ?? 9103),
@@ -50,7 +62,7 @@ async function main(): Promise<void> {
   }
 
   const jobTimer = setInterval(() => {
-    void runner.tick().catch((err: unknown) => {
+    void runner.step().catch((err: unknown) => {
       log.error("worker_tick_failed", { error: err instanceof Error ? err.message : String(err) });
     });
   }, 2_000);

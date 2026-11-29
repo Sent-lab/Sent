@@ -41,7 +41,7 @@ const VALID_INTERVALS = new Set([60, 300, 900, 3600, 14400, 86400]);
 export async function createServer(db: Database, config: ServerConfig): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
   const log = createLogger({ service: "api" }).child({ chainId: config.chainId });
-  const limiter = new RateLimiter();
+  const limiter = new RateLimiter(READ_LIMIT);
   const allowed = new Set(config.allowedOrigins);
 
   app.addHook("onRequest", async (req, reply) => {
@@ -61,9 +61,9 @@ export async function createServer(db: Database, config: ServerConfig): Promise<
       config.trustProxy === true ? (req.headers["x-forwarded-for"] as string | undefined) : undefined,
       config.trustProxy === true,
     );
-    const verdict = limiter.check(key, READ_LIMIT, Date.now());
+    const verdict = limiter.take(key, Date.now());
     if (!verdict.allowed) {
-      return reply.status(429).send({ error: "RATE_LIMITED", retryAfterSeconds: verdict.retryAfterSeconds });
+      return reply.status(429).send({ error: "RATE_LIMITED", retryAfterSeconds: verdict.retryAfter });
     }
   });
 

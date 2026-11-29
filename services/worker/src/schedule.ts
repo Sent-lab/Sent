@@ -136,13 +136,13 @@ export async function scheduleSweep(
 
   const day = Math.floor(now / 86_400) - 1;
 
-  for (const { market } of await listAllMarkets(db)) {
+  for (const { poolId } of await listAllMarkets(db)) {
     if (await enqueueJob(
       db,
       {
-        id: analyticsJobId(market, day),
+        id: analyticsJobId(poolId, day),
         kind: JOB_KINDS.ANALYTICS_ROLLUP,
-        payload: { market, day },
+        payload: { market: poolId, day },
         maxAttempts: 3,
         runAfter: now,
       },

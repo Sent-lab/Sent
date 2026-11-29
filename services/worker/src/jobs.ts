@@ -30,10 +30,10 @@ function requireNumber(payload: Record<string, unknown>, key: string): number {
 }
 
 export function candleHandler(db: Database): JobHandler {
-  return async (job) => {
-    const poolId = requireString(job.payload, "market");
-    const interval = requireNumber(job.payload, "interval");
-    const bucket = requireNumber(job.payload, "bucket");
+  return async (payload) => {
+    const poolId = requireString(payload, "market");
+    const interval = requireNumber(payload, "intervalSeconds");
+    const bucket = requireNumber(payload, "bucket");
     const { from, to } = bucketWindow(interval, bucket);
 
     const [trades, carry] = await Promise.all([
@@ -43,11 +43,7 @@ export function candleHandler(db: Database): JobHandler {
     if (trades.length === 0) return;
 
     const candles = aggregate(trades, interval, carry);
-    await upsertCandles(
-      db,
-      poolId,
-      candles.map((c) => ({ intervalSeconds: interval, ...c })),
-    );
+    await upsertCandles(db, poolId, candles);
   };
 }
 
@@ -57,15 +53,15 @@ export function gapCheckHandler(db: Database): JobHandler {
     if (cursor === null || cursor.lastBlock < 10n) return;
     const from = cursor.lastBlock > 10_000n ? cursor.lastBlock - 10_000n : 1n;
     const gaps = await findBlockGaps(db, from, cursor.lastBlock, 20);
-    if (gaps.length > 0) {
-      logLine("warn", "block_gaps_detected", { count: gaps.length, first: gaps[0].toString() });
+    if (gaps.length > 0 && gaps[0] !== undefined) {
+      console.warn(logLine({ level: "warn", event: "block_gaps_detected", count: gaps.length, first: gaps[0].toString() }));
     }
   };
 }
 
 export function registerHandlers(db: Database): Map<string, JobHandler> {
   return new Map<string, JobHandler>([
-    [JOB_KINDS.CANDLE, candleHandler(db)],
-    [JOB_KINDS.GAP_CHECK, gapCheckHandler(db)],
+    [JOB_KINDS.CANDLES, candleHandler(db)],
+    [JOB_KINDS.HEALTH_RECONCILIATION, gapCheckHandler(db)],
   ]);
 }

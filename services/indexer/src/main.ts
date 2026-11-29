@@ -32,7 +32,12 @@ async function main(): Promise<void> {
 
   const operations = await serveOperations({
     port: Number(process.env.INDEXER_METRICS_PORT ?? 9101),
-    registry: createIndexerRegistry(),
+    registry: createIndexerRegistry({
+      headBlock: () => 0n,
+      indexedBlock: () => 0n,
+      connected: () => true,
+      newestBlockTimestamp: () => null,
+    }),
     logger: log,
     liveness: () => ({ ok: true }),
   });

@@ -136,13 +136,14 @@ export class Indexer {
       hash: endBlock.hash,
       parentHash: endBlock.parentHash,
     };
-    const action = this.tracker.advance(tipRef);
-    if (action.kind === "reorg") {
+    const decision = this.tracker.inspect(tipRef);
+    if (decision.action === "reorg") {
       await this.db.transaction(async (tx) => {
-        await rollbackTo(tx, action.rollbackTo);
-        await setCursor(tx, action.rollbackTo, "0x" + "00".repeat(32));
+        await rollbackTo(tx, decision.rollbackTo);
+        await setCursor(tx, decision.rollbackTo, "0x" + "00".repeat(32));
       });
-      this.log.warn("reorg_rolled_back", { rollbackTo: action.rollbackTo.toString() });
+      this.tracker.commit(decision.block);
+      this.log.warn("reorg_rolled_back", { rollbackTo: decision.rollbackTo.toString() });
       return;
     }
 
@@ -178,13 +179,12 @@ export class Indexer {
 
       // Schedule candle aggregation across the ACTUAL [firstTs, lastTs] range
       for (const poolId of touchedPools) {
-        for (const job of scheduleForRange(poolId, firstTs, lastTs)) {
-          await enqueueJob(tx, job, lastTs);
-        }
+        await scheduleForRange(tx, poolId, firstTs, lastTs, endBlock.number, lastTs);
       }
 
       await setCursor(tx, endBlock.number, endBlock.hash);
     });
+    if (decision.action === "append") this.tracker.commit(decision.block);
 
     // Gradually restore batch size after clean fetch
     if (this.currentBatchSize < this.config.batchSize) {

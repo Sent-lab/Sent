@@ -50,7 +50,7 @@ export type IngestDecision =
  * Tracks recent headers so a fork can be located without re-querying the chain.
  *
  * `depth` must exceed the deepest reorg the chain can produce. It is deliberately
- * a constructor argument and not a constant: HyperEVM's finality behaviour is
+ * a constructor argument and not a constant: Elysium's finality behaviour is
  * still an open VERIFY item (V-01, V-15), and hardcoding a number would be
  * asserting something nobody has measured.
  */
