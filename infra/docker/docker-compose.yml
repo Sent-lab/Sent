@@ -1,12 +1,4 @@
-# SENT — local stack.
-#
-# NOT a production topology. §434 puts the API and WebSocket tiers behind a load
-# balancer with replicas; this runs one of each on one host so the whole system
-# can be exercised end to end.
-#
-# What it does share with production is the SHAPE: the indexer is the only writer
-# that creates the schema, the finalizer computes but never signs, and the
-# graduation keeper is an explicit opt-in profile because it can send transactions.
+# SENT v2 — local stack on Kinetiq Elysium (99901 / 99801).
 
 name: sent
 
@@ -17,22 +9,16 @@ services:
       POSTGRES_USER: sent
       POSTGRES_PASSWORD: sent
       POSTGRES_DB: sent
-    # This is a local development stack. Do not publish the database on every
-    # host interface; local tools may still connect through loopback.
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      # Every other service waits on this. Starting the indexer against a
-      # database that is still initialising produces a crash loop that looks like
-      # a code fault.
       test: ["CMD-SHELL", "pg_isready -U sent -d sent"]
       interval: 5s
       timeout: 3s
       retries: 10
 
-  # Runs the migrations as a side effect of starting, so nothing else has to.
   indexer:
     build:
       context: ../..
@@ -41,11 +27,12 @@ services:
       SERVICE: indexer
       DATABASE_URL: postgres://sent:sent@postgres:5432/sent
       RPC_URL: ${RPC_URL:?RPC_URL must be set}
-      CHAIN_ID: ${CHAIN_ID:-999}
+      CHAIN_ID: ${CHAIN_ID:-99901}
       FACTORY_ADDRESS: ${FACTORY_ADDRESS:?FACTORY_ADDRESS must be set}
-      REWARD_VAULT_ADDRESS: ${REWARD_VAULT_ADDRESS:?REWARD_VAULT_ADDRESS must be set}
-      START_BLOCK: ${START_BLOCK:?Set START_BLOCK to the earliest monitored deployment block; use 0 only for an intentional full-history reindex}
-      CONFIRMATIONS: ${CONFIRMATIONS:-20}
+      HOOK_ADDRESS: ${HOOK_ADDRESS:?HOOK_ADDRESS must be set}
+      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:?PROTOCOL_FEE_VAULT_ADDRESS must be set}
+      START_BLOCK: ${START_BLOCK:?Set START_BLOCK to the deployment block}
+      CONFIRMATIONS: ${CONFIRMATIONS:-4}
     depends_on:
       postgres:
         condition: service_healthy
@@ -59,31 +46,21 @@ services:
       SERVICE: api
       DATABASE_URL: postgres://sent:sent@postgres:5432/sent
       RPC_URL: ${RPC_URL:?RPC_URL must be set}
-      CHAIN_ID: ${CHAIN_ID:-999}
+      CHAIN_ID: ${CHAIN_ID:-99901}
       FACTORY_ADDRESS: ${FACTORY_ADDRESS:?FACTORY_ADDRESS must be set}
-      REWARD_VAULT_ADDRESS: ${REWARD_VAULT_ADDRESS:?REWARD_VAULT_ADDRESS must be set}
+      HOOK_ADDRESS: ${HOOK_ADDRESS:?HOOK_ADDRESS must be set}
+      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:?PROTOCOL_FEE_VAULT_ADDRESS must be set}
       API_PORT: 8080
-      # Without this the browser cannot call the API at all: the web tier is a
-      # different origin and every request is preflighted.
       API_ALLOWED_ORIGINS: ${API_ALLOWED_ORIGINS:-http://localhost:3000}
-      # Forwarded headers are trusted only when a reverse proxy is actually in
-      # front of this API. The application defaults this to false as well.
       API_TRUST_PROXY: ${API_TRUST_PROXY:-false}
-    # Keep the unauthenticated HTTP service on loopback. A production ingress
-    # should terminate HTTPS and proxy to a separately reviewed deployment.
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
-      # Not service_healthy: the API is designed to serve while the projection is
-      # behind and to SAY so (§211). Blocking on the indexer would replace an
-      # honest DELAYED envelope with an outage.
       indexer:
         condition: service_started
     healthcheck:
-      # /health returns 503 when the service is not serving, so the container's
-      # health and the service's own answer cannot drift apart.
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"]
       interval: 10s
       timeout: 3s
@@ -98,9 +75,10 @@ services:
       SERVICE: realtime
       DATABASE_URL: postgres://sent:sent@postgres:5432/sent
       RPC_URL: ${RPC_URL:?RPC_URL must be set}
-      CHAIN_ID: ${CHAIN_ID:-999}
+      CHAIN_ID: ${CHAIN_ID:-99901}
       FACTORY_ADDRESS: ${FACTORY_ADDRESS:?FACTORY_ADDRESS must be set}
-      REWARD_VAULT_ADDRESS: ${REWARD_VAULT_ADDRESS:?REWARD_VAULT_ADDRESS must be set}
+      HOOK_ADDRESS: ${HOOK_ADDRESS:?HOOK_ADDRESS must be set}
+      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:?PROTOCOL_FEE_VAULT_ADDRESS must be set}
       REALTIME_PORT: 8081
     ports:
       - "127.0.0.1:8081:8081"
@@ -116,54 +94,17 @@ services:
     environment:
       SERVICE: worker
       DATABASE_URL: postgres://sent:sent@postgres:5432/sent
-    depends_on:
-      postgres:
-        condition: service_healthy
-      indexer:
-        condition: service_started
-    restart: unless-stopped
-
-  finalizer:
-    build:
-      context: ../..
-      dockerfile: infra/docker/Dockerfile
-    environment:
-      SERVICE: finalizer
-      DATABASE_URL: postgres://sent:sent@postgres:5432/sent
-    depends_on:
-      postgres:
-        condition: service_healthy
-      indexer:
-        condition: service_started
-    restart: unless-stopped
-
-  # Opt-in because adding KEEPER_PRIVATE_KEY turns this process into an
-  # automatic HyperEVM transaction sender. Default `docker compose up` remains
-  # watch-free; an operator must explicitly select this profile and supply a
-  # funded, large-lane-enabled key when they intend to automate finalisation.
-  keeper:
-    profiles: ["keeper"]
-    build:
-      context: ../..
-      dockerfile: infra/docker/Dockerfile
-    environment:
-      SERVICE: keeper
-      DATABASE_URL: postgres://sent:sent@postgres:5432/sent
-      RPC_URL: ${RPC_URL:?RPC_URL must be set}
-      CHAIN_ID: ${CHAIN_ID:-999}
-      FACTORY_ADDRESS: ${FACTORY_ADDRESS:?FACTORY_ADDRESS must be set}
-      REWARD_VAULT_ADDRESS: ${REWARD_VAULT_ADDRESS:?REWARD_VAULT_ADDRESS must be set}
+      RPC_URL: ${RPC_URL:-https://rpc.elysium.kinetiq.xyz}
+      CHAIN_ID: ${CHAIN_ID:-99901}
+      FACTORY_ADDRESS: ${FACTORY_ADDRESS:-}
+      HOOK_ADDRESS: ${HOOK_ADDRESS:-}
+      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:-}
       KEEPER_PRIVATE_KEY: ${KEEPER_PRIVATE_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
       indexer:
         condition: service_started
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:9105/healthz >/dev/null || exit 1"]
-      interval: 15s
-      timeout: 3s
-      retries: 3
     restart: unless-stopped
 
 volumes:
