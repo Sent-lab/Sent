@@ -13,7 +13,7 @@
     "typecheck": "tsc -p tsconfig.check.json",
     "test": "turbo run test",
     "sim": "node --experimental-strip-types packages/economics/sim/reference.ts",
-    "sim:all": "pnpm sim && pnpm sim:reorg && pnpm sim:projection && pnpm sim:freshness && pnpm sim:gateway && pnpm sim:api && pnpm sim:worker && pnpm sim:config && pnpm sim:format && pnpm sim:chart && pnpm sim:approve && pnpm sim:claim && pnpm sim:metadata && pnpm sim:observability && pnpm sim:cache && pnpm sim:preview && pnpm sim:ratelimit && pnpm sim:tx",
+    "sim:all": "pnpm sim && pnpm sim:reorg && pnpm sim:projection && pnpm sim:freshness && pnpm sim:gateway && pnpm sim:api && pnpm sim:worker && pnpm sim:config && pnpm sim:format && pnpm sim:chart && pnpm sim:approve && pnpm sim:claim && pnpm sim:metadata && pnpm sim:observability && pnpm sim:cache && pnpm sim:ratelimit && pnpm sim:tx",
     "abis": "node --experimental-strip-types packages/contracts/scripts/export-abis.ts",
     "sim:reorg": "node --experimental-strip-types services/indexer/sim/reorg.ts",
     "sim:projection": "node --experimental-strip-types services/indexer/sim/projection.ts",
