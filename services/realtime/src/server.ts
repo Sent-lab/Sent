@@ -38,6 +38,7 @@ import type { ClientMessage, ServerMessage } from "@sent/realtime";
 export interface RealtimeConfig {
   readonly port: number;
   readonly host: string;
+  readonly chainId: number;
   /** Messages retained for reconnect replay across all channels. */
   readonly replayCapacity: number;
   /** Silence after which a connection is assumed dead, in ms. */
@@ -49,6 +50,7 @@ export interface RealtimeConfig {
 export const DEFAULT_REALTIME_CONFIG: RealtimeConfig = {
   port: 8081,
   host: "0.0.0.0",
+  chainId: 99901,
   replayCapacity: 8_192,
   heartbeatMs: 30_000,
   flushMs: 50,
@@ -197,7 +199,7 @@ export class RealtimeServer {
     this.send(socket, {
       type: "hello",
       sessionId: id,
-      chainId: 999,
+      chainId: this.config.chainId,
       freshness: this.freshness(),
       protocol: 1,
     });

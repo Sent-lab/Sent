@@ -7,7 +7,7 @@
  * needs is how far behind the DATA is, not how far behind this process is.
  */
 
-import { Database, headBlockIndexed, EventListener } from "@sent/database";
+import { Database, getCursor, EventListener } from "@sent/database";
 import { createLogger } from "@sent/observability/logger";
 import { serveOperations } from "@sent/observability/server";
 import { chainEnv, databaseEnv, realtimeEnv, loadAll } from "@sent/config/env";
@@ -30,6 +30,7 @@ async function main(): Promise<void> {
   const server = new RealtimeServer({
     port: realtime.port,
     host: realtime.host,
+    chainId: chain.chainId,
     replayCapacity: realtime.replayCapacity,
     heartbeatMs: realtime.heartbeatMs,
     flushMs: realtime.flushMs,
@@ -121,15 +122,14 @@ async function main(): Promise<void> {
   const refresh = setInterval(() => {
     void (async () => {
       try {
-        const [head, indexed] = await Promise.all([
+        const [head, cursor] = await Promise.all([
           client.getBlockNumber(),
-          headBlockIndexed(db),
+          getCursor(db),
         ]);
-        server.setChainState(head, indexed, true);
+        server.setChainState(head, cursor?.lastBlock ?? 0n, true);
       } catch {
-        // Losing the RPC does not mean losing the projection. Reporting
-        // RECONNECTING is honest; pretending nothing happened is not.
-        server.setChainState(0n, await headBlockIndexed(db).catch(() => 0n), false);
+        const fallback = await getCursor(db).then((c) => c?.lastBlock ?? 0n).catch(() => 0n);
+        server.setChainState(0n, fallback, false);
       }
     })();
   }, 2_000);
