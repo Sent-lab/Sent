@@ -56,8 +56,8 @@ Brand.png
 apps/web/.next/
 apps/web/next-env.d.ts
 
-# Agent tooling, not product code
-.claude/
+# Local scratch & tooling, not product code
+.superpowers/
 
 # TypeScript incremental build state. Machine-local, changes on every check.
 *.tsbuildinfo
