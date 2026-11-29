@@ -152,7 +152,7 @@ export function buildLaunchIntent(input: LaunchIntentInput): TransactionIntent {
       kind: "LAUNCH",
       summary: `Launch $${input.symbol} on Elysium Uniswap V4`,
       rows,
-      minimumReceived: input.devBuyMinTokensOut > 0n ? input.devBuyMinTokensOut : undefined,
+      ...(input.devBuyMinTokensOut > 0n ? { minimumReceived: input.devBuyMinTokensOut } : {}),
     },
   };
 }

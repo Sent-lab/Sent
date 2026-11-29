@@ -124,7 +124,7 @@ export function computeVaultSplit(
     if (buybackBurnBps > 0) {
       buybackBurn += holderDividends;
     } else if (creatorShares.length > 0) {
-      creatorShares[0] += holderDividends;
+      creatorShares[0] = (creatorShares[0] ?? 0n) + holderDividends;
       creatorTotal += holderDividends;
     }
     holderDividends = 0n;

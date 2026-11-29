@@ -13,7 +13,7 @@ assert.equal(cfg.chainId, ELYSIUM_MAINNET_CHAIN_ID);
 assert.equal(cfg.confirmations, 4);
 
 // Curated quotes include HYPE + stock rewards (wNVDAx, wSPYx, EQTSLA)
-assert.equal(CURATED_QUOTES_99901[0].symbol, "HYPE");
+assert.equal(CURATED_QUOTES_99901[0]?.symbol, "HYPE");
 assert.ok(STOCK_REWARDS_99901.some((a) => a.symbol === "wNVDAx"));
 assert.ok(STOCK_REWARDS_99901.some((a) => a.symbol === "wSPYx"));
 assert.ok(STOCK_REWARDS_99901.some((a) => a.symbol === "EQTSLA"));
