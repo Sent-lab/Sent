@@ -32,5 +32,5 @@ runs = 512
 depth = 128
 
 [rpc_endpoints]
-elysium = "${ELYSIUM_RPC_URL:-https://rpc.elysium.kinetiq.xyz}"
-elysium_testnet = "${ELYSIUM_TESTNET_RPC_URL:-https://testnet-rpc.elysium.kinetiq.xyz}"
+elysium = "https://rpc.elysium.kinetiq.xyz"
+elysium_testnet = "https://testnet-rpc.elysium.kinetiq.xyz"
