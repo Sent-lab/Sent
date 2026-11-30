@@ -47,4 +47,4 @@ ENV SERVICE=api
 
 # Exec form via sh because SERVICE needs expanding; `exec` keeps node as PID 1 so
 # SIGTERM reaches it and the shutdown handlers actually run.
-CMD ["sh", "-c", "exec node --experimental-strip-types services/${SERVICE}/src/main.ts"]
+CMD ["sh", "-c", "if [ \"$SERVICE\" = \"background\" ]; then exec node --experimental-strip-types services/indexer/src/background.ts; else exec node --experimental-strip-types services/${SERVICE}/src/main.ts; fi"]
