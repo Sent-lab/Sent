@@ -141,13 +141,21 @@ export async function runKeeperTick(db: Database, cfg: KeeperRunConfig): Promise
     functionName: "sentToken",
   });
   if (walletClient !== null && sentToken !== nativeQuote) {
-    await walletClient.writeContract({
-      address: cfg.protocolFeeVault,
-      abi: protocolFeeVaultAbi,
-      functionName: "collectAndAllocate",
+    const pendingProto = await publicClient.readContract({
+      address: cfg.hook,
+      abi: sentHookAbi,
+      functionName: "pendingProtocolFees",
       args: [nativeQuote],
-      chain: null,
     });
+    if (pendingProto >= cfg.minFlushQuoteWei) {
+      await walletClient.writeContract({
+        address: cfg.protocolFeeVault,
+        abi: protocolFeeVaultAbi,
+        functionName: "collectAndAllocate",
+        args: [nativeQuote],
+        chain: null,
+      });
+    }
     const buf = await publicClient.readContract({
       address: cfg.protocolFeeVault,
       abi: protocolFeeVaultAbi,
@@ -165,18 +173,21 @@ export async function runKeeperTick(db: Database, cfg: KeeperRunConfig): Promise
         abi: protocolFeeVaultAbi,
         functionName: "sentIs0",
       });
+      // Cap each buyback clip to ProtocolFeeVault's configured maxSwapChunk (50 HYPE default)
+      const defaultChunk = 50n * 10n ** 18n;
+      const swapAmt = buf > defaultChunk ? defaultChunk : buf;
       const sim = await publicClient.simulateContract({
         address: cfg.router,
         abi: sentRouterAbi,
         functionName: "quoteExactIn",
-        args: [{ currency0: c0, currency1: c1, fee, tickSpacing, hooks }, !sentIs0, buf],
+        args: [{ currency0: c0, currency1: c1, fee, tickSpacing, hooks }, !sentIs0, swapAmt],
       });
       const minSentOut = computeMinOut(sim.result[0], cfg.maxSlippageBps);
       await walletClient.writeContract({
         address: cfg.protocolFeeVault,
         abi: protocolFeeVaultAbi,
         functionName: "executeSentBuyback",
-        args: [nativeQuote, buf, minSentOut],
+        args: [nativeQuote, swapAmt, minSentOut],
         chain: null,
       });
       protocolBuybackExecuted = true;

@@ -67,7 +67,11 @@ export async function createServer(db: Database, config: ServerConfig): Promise<
     }
   });
 
-  app.get("/health", async () => {
+  app.get("/health", async (_req, reply) => {
+    const healthy = await db.healthy();
+    if (!healthy) {
+      return reply.status(503).send({ ok: false, chainId: config.chainId, error: "DB_UNAVAILABLE" });
+    }
     const cursor = await getCursor(db).catch(() => null);
     return {
       ok: true,
