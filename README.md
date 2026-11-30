@@ -19,6 +19,20 @@ SENT v2 is a zero-fee **Uniswap V4 direct-to-pool launchpad** built natively for
 
 ---
 
+## Live Mainnet Contracts (Kinetiq Elysium `99901`)
+
+Deployed at blocks `13,307,707 – 13,307,849`:
+
+| Contract | Address |
+|---|---|
+| `SentFactory` | `0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7` |
+| `SentHook` (`0x2ACC`) | `0x2709627671f0E3E791e1296738b54f7e06046acc` |
+| `SentRouter` | `0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D` |
+| `ProtocolFeeVault` | `0x0B2cDEE782bBea1e812c50a23567C430F9067246` |
+| `SentVault` (EIP-1167 Impl) | `0xf6347859cC23ccdc8cDB5761E0CEC25A05B2102D` |
+
+---
+
 ## Repository Layout
 
 ```text
