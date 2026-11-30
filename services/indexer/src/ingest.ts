@@ -68,6 +68,15 @@ export class Indexer {
   private readonly marketMeta = new Map<string, { quoteDecimals: number; tokenIs0: boolean }>();
   private currentBatchSize: bigint;
   private running = false;
+  private _headBlock = 0n;
+  private _indexedBlock = 0n;
+  private _connected = false;
+  private _newestBlockTimestamp: number | null = null;
+
+  get headBlock(): bigint { return this._headBlock; }
+  get indexedBlock(): bigint { return this._indexedBlock; }
+  get connected(): boolean { return this._connected; }
+  get newestBlockTimestamp(): number | null { return this._newestBlockTimestamp; }
 
   constructor(db: Database, config: IndexerConfig) {
     this.db = db;
@@ -83,9 +92,12 @@ export class Indexer {
     await this.hydrateKnownVaults();
 
     while (this.running) {
+      let hasMore = false;
       try {
-        await this.tick();
+        hasMore = await this.tick();
+        this._connected = true;
       } catch (err) {
+        this._connected = false;
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes("-32017") || msg.toLowerCase().includes("limit")) {
           this.currentBatchSize = this.currentBatchSize > 100n ? this.currentBatchSize / 2n : 50n;
@@ -93,7 +105,7 @@ export class Indexer {
         this.log.error("indexer_tick_error", { error: msg, batchSize: this.currentBatchSize.toString() });
       }
       if (this.running) {
-        await new Promise((r) => setTimeout(r, this.config.pollIntervalMs));
+        await new Promise((r) => setTimeout(r, hasMore ? 250 : this.config.pollIntervalMs));
       }
     }
   }
@@ -115,12 +127,14 @@ export class Indexer {
     }
   }
 
-  async tick(): Promise<void> {
+  async tick(): Promise<boolean> {
     const head = await this.client.getBlockNumber();
+    this._headBlock = head;
     const safeHead = head > BigInt(this.config.confirmations) ? head - BigInt(this.config.confirmations) : 0n;
     const cursor = await getCursor(this.db);
+    if (cursor !== null) this._indexedBlock = cursor.lastBlock;
     const nextFrom = cursor === null ? this.config.startBlock : cursor.lastBlock + 1n;
-    if (nextFrom > safeHead) return;
+    if (nextFrom > safeHead) return false;
 
     const toBlock =
       nextFrom + this.currentBatchSize - 1n < safeHead ? nextFrom + this.currentBatchSize - 1n : safeHead;
@@ -144,7 +158,7 @@ export class Indexer {
       });
       this.tracker.commit(decision.block);
       this.log.warn("reorg_rolled_back", { rollbackTo: decision.rollbackTo.toString() });
-      return;
+      return true;
     }
 
     const addresses: `0x${string}`[] = [
@@ -185,12 +199,15 @@ export class Indexer {
       await setCursor(tx, endBlock.number, endBlock.hash);
     });
     if (decision.action === "append") this.tracker.commit(decision.block);
+    this._indexedBlock = endBlock.number;
+    this._newestBlockTimestamp = lastTs;
 
     // Gradually restore batch size after clean fetch
     if (this.currentBatchSize < this.config.batchSize) {
       const doubled = this.currentBatchSize * 2n;
       this.currentBatchSize = doubled > this.config.batchSize ? this.config.batchSize : doubled;
     }
+    return toBlock < safeHead;
   }
 
   private async processLog(tx: Parameters<Parameters<Database["transaction"]>[0]>[0], log: Log, ts: number): Promise<string | null> {

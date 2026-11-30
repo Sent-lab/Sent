@@ -2,7 +2,7 @@
  * SENT v2 — Elysium (99901 / 99801) indexer entry point.
  */
 
-import { Database, loadMigrations } from "@sent/database";
+import { Database, loadMigrations, migrate } from "@sent/database";
 import { chainEnv, databaseEnv, loadAll } from "@sent/config/env";
 import { createLogger } from "@sent/observability/logger";
 import { serveOperations } from "@sent/observability/server";
@@ -14,10 +14,8 @@ async function main(): Promise<void> {
   const db = new Database(dbConfig);
   const log = createLogger({ service: "indexer" }).child({ chainId: chain.chainId });
 
-  for (const m of loadMigrations()) {
-    await db.query(m.sql);
-  }
-  log.info("migrations_ready");
+  const applied = await migrate(db, loadMigrations());
+  log.info("migrations_ready", { appliedCount: applied.length });
 
   const indexer = new Indexer(db, {
     ...DEFAULT_CONFIG,
@@ -33,10 +31,10 @@ async function main(): Promise<void> {
   const operations = await serveOperations({
     port: Number(process.env.INDEXER_METRICS_PORT ?? 9101),
     registry: createIndexerRegistry({
-      headBlock: () => 0n,
-      indexedBlock: () => 0n,
-      connected: () => true,
-      newestBlockTimestamp: () => null,
+      headBlock: () => indexer.headBlock,
+      indexedBlock: () => indexer.indexedBlock,
+      connected: () => indexer.connected,
+      newestBlockTimestamp: () => indexer.newestBlockTimestamp,
     }),
     logger: log,
     liveness: () => ({ ok: true }),
