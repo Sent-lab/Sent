@@ -21,9 +21,13 @@ function tickerInitials(symbol: string): string {
   return (clean || "SN").padEnd(2, "X");
 }
 
+function formatTaxPct(pips: number): string {
+  return `${Number((pips / 10_000).toFixed(2))}%`;
+}
+
 export function MarketCard({ market }: MarketCardProps): JSX.Element {
   const progressPct = Math.min(100, Math.max(0, market.graduationProgressBps / 100));
-  const taxPct = market.creatorFeePips / 10_000;
+  const taxLabel = formatTaxPct(market.creatorFeePips);
   const meta = parseTokenMetadata(market.metadataUri);
   const initials = tickerInitials(market.symbol);
   const hasStockRewards = market.holderBps > 0;
@@ -141,12 +145,25 @@ export function MarketCard({ market }: MarketCardProps): JSX.Element {
           padding: "11px 13px",
         }}
       >
-        <div style={{ display: "grid", gap: "3px" }}>
+        <div style={{ display: "grid", gap: "3px", minWidth: 0 }}>
           <span className="mono" style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
             MCAP
           </span>
-          <span className="mono num" style={{ fontSize: "13px", fontWeight: 700, color: "var(--text)" }}>
-            {formatMarketCap(market.marketCapQuote)}
+          <span
+            className="mono num"
+            style={{
+              fontSize: "13px",
+              fontWeight: 700,
+              color: "var(--text)",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}
+          >
+            {formatMarketCap(market.marketCapQuote)}{" "}
+            <span style={{ fontSize: "11px", fontWeight: 500, color: "var(--text-dim)" }}>
+              {market.quoteSymbol}
+            </span>
           </span>
         </div>
 
@@ -155,7 +172,7 @@ export function MarketCard({ market }: MarketCardProps): JSX.Element {
             TAX
           </span>
           <span className="mono num" style={{ fontSize: "13px", fontWeight: 700, color: "var(--text)" }}>
-            {taxPct.toFixed(1)}%
+            {taxLabel}
           </span>
         </div>
 

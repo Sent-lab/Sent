@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { formatUnits } from "viem";
 import type { MarketView } from "../lib/api.ts";
 import { parseTokenMetadata } from "../lib/metadata.ts";
 import { MarketCard } from "./MarketCard.tsx";
@@ -35,6 +36,19 @@ function safeBigInt(raw: string): bigint {
   } catch {
     return 0n;
   }
+}
+
+function normalizedVolume(market: MarketView): number {
+  const decimals =
+    Number.isInteger(market.quoteDecimals) && market.quoteDecimals >= 0
+      ? market.quoteDecimals
+      : 18;
+  const val = Number(formatUnits(safeBigInt(market.volumeQuote), decimals));
+  return Number.isFinite(val) ? val : 0;
+}
+
+function formatTaxPct(pips: number): string {
+  return `${Number((pips / 10_000).toFixed(2))}%`;
 }
 
 function formatMcapCompact(value: number): string {
@@ -87,7 +101,7 @@ const STARTER_TEMPLATES: readonly StarterTemplate[] = [
 
 const FILTER_OPTIONS: readonly { readonly key: FilterKey; readonly label: string }[] = [
   { key: "all", label: "All" },
-  { key: "stocks_dividend", label: "Stock Rewards" },
+  { key: "stocks_dividend", label: "Dividend Payers" },
   { key: "graduated", label: "Graduated" },
   { key: "new", label: "New" },
 ] as const;
@@ -115,6 +129,7 @@ export function ExploreBoard({
     const matched = initialMarkets.filter((m) => {
       if (filter === "stocks_dividend" && m.holderBps <= 0) return false;
       if (filter === "graduated" && !m.graduated) return false;
+      if (filter === "new" && m.graduated) return false;
       if (q.length > 0) {
         const hay = `${m.symbol} ${m.name} ${m.token} ${m.quoteSymbol} ${m.rewardSymbol}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -123,7 +138,7 @@ export function ExploreBoard({
     });
 
     const sorted = [...matched].sort((a, b) => {
-      if (sort === "new" || filter === "new") {
+      if (sort === "new") {
         if (b.launchedAt !== a.launchedAt) return b.launchedAt - a.launchedAt;
       }
       if (sort === "progress") {
@@ -132,9 +147,9 @@ export function ExploreBoard({
         }
       }
       if (sort === "trending") {
-        const volA = safeBigInt(a.volumeQuote);
-        const volB = safeBigInt(b.volumeQuote);
-        if (volB !== volA) return volB > volA ? 1 : -1;
+        const volA = normalizedVolume(a);
+        const volB = normalizedVolume(b);
+        if (volB !== volA) return volB - volA;
         if (b.swapCount !== a.swapCount) return b.swapCount - a.swapCount;
       }
       return b.launchedAt - a.launchedAt;
@@ -422,7 +437,7 @@ export function ExploreBoard({
                       {formatMcapCompact(m.marketCapQuote)}{" "}
                       <span style={{ color: "var(--text-dim)", fontWeight: 400 }}>{m.quoteSymbol}</span>
                     </td>
-                    <td className="mono num">{(m.creatorFeePips / 10_000).toFixed(1)}%</td>
+                    <td className="mono num">{formatTaxPct(m.creatorFeePips)}</td>
                     <td>
                       {m.holderBps > 0 ? (
                         <span className="pill-stock" style={{ padding: "3px 9px", fontSize: "10px" }}>

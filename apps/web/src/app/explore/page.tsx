@@ -20,15 +20,14 @@ export default async function ExplorePage({
 
   const totalPools = markets.length;
   const graduatedCount = markets.filter((m) => m.graduated).length;
-  const stockRewardCount = markets.filter((m) => m.holderBps > 0).length;
+  const dividendPayersCount = markets.filter((m) => m.holderBps > 0).length;
 
   return (
     <div style={{ display: "grid", gap: "36px", paddingTop: "40px", paddingBottom: "32px" }}>
-      {/* Clean Animated Header */}
+      {/* Clean Header — immediate crisp first paint */}
       <section className="hero-aura">
         <div className="container-wide" style={{ display: "grid", gap: "28px" }}>
           <div
-            className="anim-up"
             style={{
               display: "flex",
               justifyContent: "space-between",
@@ -84,28 +83,25 @@ export default async function ExplorePage({
               label="LIVE POOLS"
               value={totalPools.toLocaleString("en-US")}
               sub="Uniswap V4 · Elysium 99901"
-              delayClass="anim-delay-1"
             />
             <CounterCard
               label="GRADUATED"
               value={graduatedCount.toLocaleString("en-US")}
-              sub="Full-range permanent LP"
+              sub="Graduation Milestone"
               tone="up"
-              delayClass="anim-delay-2"
             />
             <CounterCard
-              label="STOCK REWARDS"
-              value={stockRewardCount.toLocaleString("en-US")}
-              sub="Streaming wNVDAx · wSPYx · EQTSLA"
+              label="DIVIDEND PAYERS"
+              value={dividendPayersCount.toLocaleString("en-US")}
+              sub="Streaming stocks, HYPE & USDC hourly"
               tone="volt"
-              delayClass="anim-delay-3"
             />
           </div>
         </div>
       </section>
 
       {/* Interactive Market Directory */}
-      <section className="container-wide anim-up anim-delay-2">
+      <section className="container-wide">
         <ExploreBoard initialMarkets={markets} initialFilter={filter} initialSort={sort} />
       </section>
     </div>
@@ -117,20 +113,18 @@ function CounterCard({
   value,
   sub,
   tone = "default",
-  delayClass,
 }: {
   readonly label: string;
   readonly value: string;
   readonly sub: string;
   readonly tone?: "default" | "volt" | "up";
-  readonly delayClass: string;
 }): JSX.Element {
   const color =
     tone === "volt" ? "var(--volt)" : tone === "up" ? "var(--up)" : "var(--text)";
 
   return (
     <div
-      className={`${tone === "volt" ? "glass-card-volt" : "glass-card"} anim-up ${delayClass}`}
+      className={tone === "volt" ? "glass-card-volt" : "glass-card"}
       style={{
         padding: "20px 22px",
         display: "grid",

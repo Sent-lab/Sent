@@ -72,8 +72,8 @@ export default async function HomePage(): Promise<JSX.Element> {
       <section className="hero-aura">
         <div className="container-wide">
           <div className="grid-hero">
-            {/* Left Narrative */}
-            <div className="anim-up" style={{ display: "grid", gap: "26px", alignContent: "center" }}>
+            {/* Left Narrative — immediate crisp first paint */}
+            <div style={{ display: "grid", gap: "26px", alignContent: "center" }}>
               <div>
                 <span className="pill-volt" style={{ padding: "6px 14px", fontSize: "11px", letterSpacing: "0.08em" }}>
                   <span className="live-dot" />
@@ -119,13 +119,8 @@ export default async function HomePage(): Promise<JSX.Element> {
                   href={RELAY_BRIDGE_URL}
                   target="_blank"
                   rel="noreferrer"
-                  style={{
-                    fontSize: "13px",
-                    fontWeight: 600,
-                    color: "var(--text-dim)",
-                    padding: "8px 6px",
-                    transition: "color 150ms var(--ease-out)",
-                  }}
+                  className="btn-ghost"
+                  style={{ padding: "14px 20px", fontSize: "15px" }}
                 >
                   Bridge HYPE ↗
                 </a>
@@ -148,7 +143,7 @@ export default async function HomePage(): Promise<JSX.Element> {
             </div>
 
             {/* Right Interactive Spotlight */}
-            <div className="anim-up anim-delay-2">
+            <div>
               <RewardsPreview mode="hero" />
             </div>
           </div>
@@ -191,7 +186,11 @@ export default async function HomePage(): Promise<JSX.Element> {
           </Link>
         </div>
 
-        <ExploreBoard initialMarkets={markets} compact />
+        {markets.length === 0 ? (
+          <GenesisSpotlightCard />
+        ) : (
+          <ExploreBoard initialMarkets={markets} compact />
+        )}
       </section>
 
       {/* SECTION 4 — 3 SCULPTURAL ANIMATED FEATURE CARDS */}
@@ -292,6 +291,71 @@ export default async function HomePage(): Promise<JSX.Element> {
           </Link>
         </div>
       </section>
+    </div>
+  );
+}
+
+function GenesisSpotlightCard(): JSX.Element {
+  return (
+    <div
+      className="glass-card-volt card-beam"
+      style={{
+        padding: "32px",
+        display: "grid",
+        gap: "24px",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "24px",
+        }}
+      >
+        <div style={{ display: "grid", gap: "12px", maxWidth: "640px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <span className="pill-volt mono">
+              <span className="live-dot" />
+              OFFICIAL $SENT GENESIS POOL
+            </span>
+            <span className="pill mono" style={{ fontSize: "10px" }}>
+              50 / 30 / 20 FLYWHEEL
+            </span>
+            <span className="pill-up mono" style={{ fontSize: "10px" }}>
+              0 HYPE TO DEPLOY
+            </span>
+          </div>
+
+          <h3
+            style={{
+              fontSize: "clamp(1.45rem, 2.6vw, 2rem)",
+              fontWeight: 800,
+              letterSpacing: "-0.025em",
+              lineHeight: 1.12,
+              color: "var(--text)",
+            }}
+          >
+            Seed the First Live Pool on <span className="text-shimmer">Elysium</span>.
+          </h3>
+
+          <p style={{ fontSize: "14.5px", color: "var(--text-secondary)", lineHeight: 1.65 }}>
+            Uniswap V4 pools on SENT launch with permanently locked liquidity from block 1, hourly on-chain
+            Stock Dividends, and automatic 50/30/20 <strong style={{ color: "var(--volt)" }}>$SENT</strong>{" "}
+            buyback-and-burn routing.
+          </p>
+        </div>
+
+        <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", alignItems: "center" }}>
+          <Link href="/create" className="btn-volt" style={{ padding: "13px 24px", fontSize: "14px" }}>
+            Launch First Token →
+          </Link>
+          <Link href="/explore" className="btn-ghost" style={{ padding: "13px 20px", fontSize: "14px" }}>
+            Browse Templates →
+          </Link>
+        </div>
+      </div>
     </div>
   );
 }

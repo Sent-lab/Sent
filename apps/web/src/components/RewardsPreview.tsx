@@ -1,11 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { JSX } from "react";
+import { truncateAddress } from "../lib/format.ts";
 
 export interface RewardsPreviewProps {
   readonly mode?: "hero" | "flywheel";
+  readonly splitBps?: {
+    readonly buybackBurnSent: number;
+    readonly marketing: number;
+    readonly treasury: number;
+  };
+  readonly protocolFeePips?: number;
 }
 
 interface VolumeStop {
@@ -44,7 +51,11 @@ function formatUsd(amount: number): string {
   return `$${Math.round(amount).toLocaleString("en-US")}`;
 }
 
-export function RewardsPreview({ mode = "hero" }: RewardsPreviewProps): JSX.Element {
+export function RewardsPreview({
+  mode = "hero",
+  splitBps,
+  protocolFeePips,
+}: RewardsPreviewProps): JSX.Element {
   const isFlywheel = mode === "flywheel";
   const stops = isFlywheel ? FLYWHEEL_VOLUME_STOPS : HERO_VOLUME_STOPS;
 
@@ -54,10 +65,23 @@ export function RewardsPreview({ mode = "hero" }: RewardsPreviewProps): JSX.Elem
   const activeStop = stops[volIndex] ?? stops[2] ?? { value: 2_500_000, label: "$2.5M" };
   const dailyVolume = activeStop.value;
 
-  const dailyProtocolFee = dailyVolume * PROTOCOL_FEE_RATE;
-  const dailySentBurn = dailyProtocolFee * 0.5; // 0.20% of volume -> 0xdead
-  const dailyMarketing = dailyProtocolFee * 0.3; // 0.12% of volume
-  const dailyTreasury = dailyProtocolFee * 0.2; // 0.08% of volume
+  const feeRate =
+    protocolFeePips !== undefined && protocolFeePips > 0
+      ? protocolFeePips / 1_000_000
+      : PROTOCOL_FEE_RATE;
+  const buybackShare = (splitBps?.buybackBurnSent ?? 5_000) / 10_000;
+  const marketingShare = (splitBps?.marketing ?? 3_000) / 10_000;
+  const treasuryShare = (splitBps?.treasury ?? 2_000) / 10_000;
+
+  const buybackPct = Math.round(buybackShare * 100);
+  const marketingPct = Math.round(marketingShare * 100);
+  const treasuryPct = Math.round(treasuryShare * 100);
+  const feePctLabel = (feeRate * 100).toFixed(2);
+
+  const dailyProtocolFee = dailyVolume * feeRate;
+  const dailySentBurn = dailyProtocolFee * buybackShare;
+  const dailyMarketing = dailyProtocolFee * marketingShare;
+  const dailyTreasury = dailyProtocolFee * treasuryShare;
   const annualSentBurn = dailySentBurn * 365;
 
   const dailyVaultFees = dailyVolume * SAMPLE_TAX_RATE;
@@ -87,7 +111,7 @@ export function RewardsPreview({ mode = "hero" }: RewardsPreviewProps): JSX.Elem
             <span className="live-dot" />
             <span className="eyebrow">LIVE $SENT BURN PREVIEW</span>
           </div>
-          <span className="pill-volt mono">0.40% FLAT HOOK FEE</span>
+          <span className="pill-volt mono">{feePctLabel}% FLAT HOOK FEE</span>
         </div>
 
         {/* Protocol-wide Volume Slider */}
@@ -174,21 +198,21 @@ export function RewardsPreview({ mode = "hero" }: RewardsPreviewProps): JSX.Elem
           }}
         >
           <MetricTile
-            label="Daily $SENT Burn (50%)"
+            label={`Daily $SENT Burn (${buybackPct}%)`}
             value={formatUsd(dailySentBurn)}
-            sub="0.20% of volume → 0xdead"
+            sub={`${(feeRate * buybackShare * 100).toFixed(2)}% of volume → 0xdead`}
             tone="volt"
           />
           <MetricTile
-            label="Marketing Growth (30%)"
+            label={`Marketing Growth (${marketingPct}%)`}
             value={formatUsd(dailyMarketing)}
-            sub="0.12% ecosystem & listings"
+            sub={`${(feeRate * marketingShare * 100).toFixed(2)}% ecosystem & listings`}
             tone="up"
           />
           <MetricTile
-            label="Treasury (20%)"
+            label={`Treasury (${treasuryPct}%)`}
             value={formatUsd(dailyTreasury)}
-            sub="0.08% protocol reserves"
+            sub={`${(feeRate * treasuryShare * 100).toFixed(2)}% protocol reserves`}
           />
           <MetricTile
             label="Annualized Buyback Pressure"
@@ -367,12 +391,142 @@ export function RewardsPreview({ mode = "hero" }: RewardsPreviewProps): JSX.Elem
 
       {/* Primary CTA */}
       <Link
-        href="/create?preset=stock_dividend"
+        href={`/create?preset=stock_dividend&reward=${stock}`}
         className="btn-volt"
         style={{ width: "100%", padding: "13px 20px", fontSize: "14px" }}
       >
         Launch with {stock} Rewards →
       </Link>
+    </div>
+  );
+}
+
+export interface VerifiedContractItem {
+  readonly label: string;
+  readonly role: string;
+  readonly address: `0x${string}`;
+}
+
+export interface VerifiedContractGridProps {
+  readonly items: readonly VerifiedContractItem[];
+  readonly explorerBaseUrl?: string;
+}
+
+export function VerifiedContractGrid({
+  items,
+  explorerBaseUrl = "https://elysium.kinetiq.xyz/explorer/address",
+}: VerifiedContractGridProps): JSX.Element {
+  const [copiedAddr, setCopiedAddr] = useState<string | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleCopy = async (address: string) => {
+    try {
+      await navigator.clipboard?.writeText(address);
+      setCopiedAddr(address);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopiedAddr(null), 1800);
+    } catch {
+      // Clipboard API unavailable in restricted contexts
+    }
+  };
+
+  return (
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+        gap: "14px",
+        width: "100%",
+      }}
+    >
+      {items.map((item) => {
+        const isCopied = copiedAddr === item.address;
+        return (
+          <div
+            key={`${item.label}-${item.address}`}
+            className="glass-card"
+            style={{
+              padding: "16px 18px",
+              display: "grid",
+              gap: "12px",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "10px",
+              }}
+            >
+              <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                <span className="live-dot-up" style={{ width: "6px", height: "6px", flexShrink: 0 }} />
+                <span style={{ fontSize: "13px", fontWeight: 700, color: "var(--text)" }}>
+                  {item.label}
+                </span>
+              </div>
+              <span className="mono" style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
+                {item.role}
+              </span>
+            </div>
+
+            <div
+              className="mono"
+              title={item.address}
+              style={{
+                fontSize: "12px",
+                color: "var(--volt-glow)",
+                background: "rgba(5, 6, 7, 0.52)",
+                border: "1px solid rgba(255, 255, 255, 0.06)",
+                borderRadius: "9px",
+                padding: "8px 11px",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {truncateAddress(item.address, 10, 8)}
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <button
+                type="button"
+                onClick={() => void handleCopy(item.address)}
+                className="btn-subtle mono"
+                style={{
+                  flex: 1,
+                  padding: "7px 10px",
+                  fontSize: "11px",
+                  color: isCopied ? "var(--volt)" : "var(--text-secondary)",
+                  borderColor: isCopied ? "rgba(198, 246, 0, 0.45)" : undefined,
+                }}
+              >
+                {isCopied ? "✓ Copied" : "Copy Address"}
+              </button>
+              <a
+                href={`${explorerBaseUrl}/${item.address}`}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-subtle mono"
+                style={{
+                  flex: 1,
+                  padding: "7px 10px",
+                  fontSize: "11px",
+                  textAlign: "center",
+                }}
+              >
+                Explorer ↗
+              </a>
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
