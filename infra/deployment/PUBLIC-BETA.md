@@ -1,59 +1,36 @@
-# SENT public beta runbook
+# SENT v2 Production Runbook (Kinetiq Elysium `99901`)
 
-This is the low-cost, single-VM Docker topology in `infra/docker/docker-compose.public.yml`.
-It is a deployment path for a limited beta, not a production availability promise. A
-host can restart, and Oracle Always Free instances may be reclaimed. Do not use this
-runbook to imply the on-chain launchpad is ready when the launch-readiness gates are
-still open.
+Single-host Docker topology defined in `infra/docker/docker-compose.public.yml`, running PostgreSQL 16, `indexer`, `api`, `realtime`, `worker` (candle aggregator + opt-in MEV-safe V4 keeper), Next.js `web`, and Caddy automatic HTTPS/WSS.
+
+## Live Mainnet Contracts (`99901`, deployed at block `13307707`)
+
+- `SentFactory`: `0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7`
+- `SentHook`: `0x2709627671f0E3E791e1296738b54f7e06046acc`
+- `SentRouter`: `0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D`
+- `ProtocolFeeVault`: `0x0B2cDEE782bBea1e812c50a23567C430F9067246`
+- `SentVault` (EIP-1167 impl): `0xf6347859cC23ccdc8cDB5761E0CEC25A05B2102D`
 
 ## Before provisioning a host
 
-The application stack needs a Linux VM with Docker Engine and the Docker Compose
-plugin, persistent disk, and inbound TCP ports 80 and 443 (plus UDP 443 for HTTP/3).
-Create DNS A records for `WEB_DOMAIN`, `API_DOMAIN`, and `REALTIME_DOMAIN` pointing
-to the VM. Caddy obtains and renews TLS certificates automatically. Do not expose
-Postgres or the internal API/realtime ports directly to the internet.
+Provision a Linux VM (2+ vCPU, 4 GB RAM, 40+ GB SSD) with Docker Engine + Docker Compose plugin and open inbound TCP `80`/`443` (plus UDP `443`). Point DNS A records for `WEB_DOMAIN`, `API_DOMAIN`, and `REALTIME_DOMAIN` to the host. Do not expose Postgres (`5432`) or internal metrics ports (`9101`, `9103`, `9104`) publicly.
 
-The following must already be known and verified from chain before starting the
-indexer:
-
-- HyperEVM RPC endpoint and chain ID.
-- Correct factory and reward-vault addresses.
-- Earliest deployment block among the monitored contracts, for `START_BLOCK`.
-- The deployment and launch-readiness gates in `docs/LAUNCH-READINESS-2026-11-18.md`.
-
-Use an RPC provider with documented archive access and enough request quota for
-both the indexer and API. Hyperliquid's official public RPC limits `eth_getLogs`
-to 50 blocks per query and 100 JSON-RPC requests per minute per IP. The indexer
-starts at the earliest deployment block; a full replay through that endpoint can
-take many hours or days and shares the same per-IP quota with API traffic. The
-public-beta environment template therefore leaves `RPC_URL` blank. Do not put
-the official public RPC there for a production beta unless its replay time and
-shared request load have been measured against the intended traffic.
-
-The current production contracts have unresolved configuration and price-source
-gates. SENT's MVP quote lane is WHYPE, with a Chainlink HYPE/USD reference source;
-stock quote assets remain individually gated. A running web/API stack alone does
-not make market creation, pricing, graduation, or rewards usable.
+For production traffic, set `RPC_URL` to a keyed Elysium `99901` endpoint (Conduit, Chainstack, GetBlock, or BlockPI) rather than the rate-limited public endpoint.
 
 ## Configure and start
 
-Keep the runtime env file outside the repository and restrict it to the operator:
+Keep the runtime env file outside the repository:
 
 ```bash
 mkdir -p /opt/sent
 install -m 600 infra/deployment/.env.public.example /opt/sent/.env
 ```
 
-Set all required values in `/opt/sent/.env`. Generate `POSTGRES_PASSWORD` as 64
-random hexadecimal characters; this value is embedded in the internal Postgres URL,
-so URL-special characters are not supported. The public API stack does not accept
-Chainlink credentials or serve signed reports. A separate private updater can be
-added only after feed entitlement, subscription terms, and onchain operating costs
-are confirmed. Keep `KEEPER_PRIVATE_KEY` empty for the initial deployment; the
-keeper profile is opt-in and can sign transactions.
+Edit `/opt/sent/.env`:
+- Generate `POSTGRES_PASSWORD` as 64 lowercase hex characters (`openssl rand -hex 32`).
+- Set `WEB_DOMAIN`, `API_DOMAIN`, `REALTIME_DOMAIN`, and your keyed `RPC_URL`.
+- Leave `KEEPER_PRIVATE_KEY` blank for watch-only startup; provision a dedicated low-balance keeper key (with `SentFactory.setKeeper` / `ProtocolFeeVault.setCoreAddresses` authorization) only when enabling automated MEV-safe vault flushes and `$SENT` buybacks.
 
-From the repository checkout, validate and start the stack:
+Validate and boot the full stack:
 
 ```bash
 docker compose --env-file /opt/sent/.env -f infra/docker/docker-compose.public.yml config --quiet
@@ -61,37 +38,12 @@ docker compose --env-file /opt/sent/.env -f infra/docker/docker-compose.public.y
 docker compose --env-file /opt/sent/.env -f infra/docker/docker-compose.public.yml ps
 ```
 
-The indexer applies database migrations at startup. The API health endpoint reports
-whether indexed data is ready; Caddy waits for the API healthcheck before routing
-public traffic. Check service logs and verify the indexed block is approaching the
-current HyperEVM head before announcing the beta. `docker compose ps` also reports
-liveness for the indexer, realtime gateway, worker and finalizer from their internal
-operations endpoints; those monitoring ports are not published to the internet.
-
 ## Verify and operate
 
-- Open `https://WEB_DOMAIN`, `https://API_DOMAIN/health`, and establish a WebSocket
-  connection to `wss://REALTIME_DOMAIN`.
-- Confirm API freshness is `LIVE` and the indexed block is advancing. Read API
-  metrics from inside the container rather than through the public ingress:
-
+- Check `https://$API_DOMAIN/health`, `https://$API_DOMAIN/v1/config`, `https://$API_DOMAIN/v1/flywheel`, and `https://$WEB_DOMAIN/healthz`.
+- Verify indexer catch-up from block `13307707` inside the container:
   ```bash
   docker compose --env-file /opt/sent/.env -f infra/docker/docker-compose.public.yml \
-    exec -T api wget -qO- http://127.0.0.1:8080/metrics
+    exec -T indexer wget -qO- http://127.0.0.1:9101/metrics | grep sent_indexer
   ```
-
-  Caddy returns 404 for the API metrics paths on the public hostname; the health
-  endpoint remains available for external freshness checks.
-- Create a verified database backup before updates and daily afterwards. Keep copies
-  off the VM; the named Docker volume is not a backup. Follow
-  `infra/deployment/RECOVERY.md` and rehearse a restore before relying on it.
-- Keep the host patched and monitor disk, memory, container restarts, RPC errors,
-  indexer lag, and TLS renewal. A free host can be reclaimed or lack regional
-  capacity; restore onto a replacement VM from the off-host backup if needed.
-- Do not enable `--profile keeper` until its dedicated operator account is
-  provisioned, funded, configured for HyperEVM's large-block lane, and approved for
-  transaction signing.
-
-This runbook does not deploy contracts, apply production secrets, register an
-xStock wrapper, configure an oracle, or send transactions. Those actions require
-separate chain-specific verification and operator credentials.
+- Back up PostgreSQL daily off-host (`infra/deployment/RECOVERY.md`). Because all tables are pure projections of chain logs, a fresh database can always be rebuilt by replaying from `START_BLOCK=13307707`.

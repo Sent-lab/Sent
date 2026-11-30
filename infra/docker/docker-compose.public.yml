@@ -1,8 +1,7 @@
-# SENT — single-host public beta topology.
+# SENT v2 — single-host public deployment on Kinetiq Elysium Mainnet (99901).
 #
-# One VM runs the web/API/realtime/indexer/worker/finalizer stack and Postgres.
-# Caddy is the only public ingress and terminates HTTPS/WSS. This is a low-cost
-# beta layout, not the multi-replica production topology in the masterplan.
+# Runs Postgres, indexer, api, realtime, worker (+ opt-in keeper), Next.js web,
+# and Caddy HTTPS/WSS reverse proxy on one host.
 
 name: sent
 
@@ -45,12 +44,14 @@ services:
     environment:
       SERVICE: indexer
       DATABASE_URL: postgres://sent:${POSTGRES_PASSWORD}@postgres:5432/sent
-      RPC_URL: ${RPC_URL:?Set the HyperEVM RPC URL}
-      CHAIN_ID: ${CHAIN_ID:-999}
-      FACTORY_ADDRESS: ${FACTORY_ADDRESS:?Set the deployed SENT factory address}
-      REWARD_VAULT_ADDRESS: ${REWARD_VAULT_ADDRESS:?Set the deployed reward vault address}
-      START_BLOCK: ${START_BLOCK:?Set the earliest deployed contract block}
-      CONFIRMATIONS: ${CONFIRMATIONS:-20}
+      RPC_URL: ${RPC_URL:?Set the Elysium RPC URL}
+      CHAIN_ID: ${CHAIN_ID:-99901}
+      FACTORY_ADDRESS: ${FACTORY_ADDRESS:-0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7}
+      HOOK_ADDRESS: ${HOOK_ADDRESS:-0x2709627671f0E3E791e1296738b54f7e06046acc}
+      ROUTER_ADDRESS: ${ROUTER_ADDRESS:-0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D}
+      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:-0x0B2cDEE782bBea1e812c50a23567C430F9067246}
+      START_BLOCK: ${START_BLOCK:-13307707}
+      CONFIRMATIONS: ${CONFIRMATIONS:-4}
     depends_on:
       postgres:
         condition: service_healthy
@@ -66,10 +67,12 @@ services:
     environment:
       SERVICE: api
       DATABASE_URL: postgres://sent:${POSTGRES_PASSWORD}@postgres:5432/sent
-      RPC_URL: ${RPC_URL:?Set the HyperEVM RPC URL}
-      CHAIN_ID: ${CHAIN_ID:-999}
-      FACTORY_ADDRESS: ${FACTORY_ADDRESS:?Set the deployed SENT factory address}
-      REWARD_VAULT_ADDRESS: ${REWARD_VAULT_ADDRESS:?Set the deployed reward vault address}
+      RPC_URL: ${RPC_URL:?Set the Elysium RPC URL}
+      CHAIN_ID: ${CHAIN_ID:-99901}
+      FACTORY_ADDRESS: ${FACTORY_ADDRESS:-0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7}
+      HOOK_ADDRESS: ${HOOK_ADDRESS:-0x2709627671f0E3E791e1296738b54f7e06046acc}
+      ROUTER_ADDRESS: ${ROUTER_ADDRESS:-0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D}
+      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:-0x0B2cDEE782bBea1e812c50a23567C430F9067246}
       API_HOST: 0.0.0.0
       API_PORT: 8080
       API_ALLOWED_ORIGINS: https://${WEB_DOMAIN:?Set WEB_DOMAIN}
@@ -78,7 +81,7 @@ services:
       postgres:
         condition: service_healthy
       indexer:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"]
       interval: 15s
@@ -91,14 +94,18 @@ services:
     environment:
       SERVICE: realtime
       DATABASE_URL: postgres://sent:${POSTGRES_PASSWORD}@postgres:5432/sent
-      RPC_URL: ${RPC_URL:?Set the HyperEVM RPC URL}
-      CHAIN_ID: ${CHAIN_ID:-999}
-      FACTORY_ADDRESS: ${FACTORY_ADDRESS:?Set the deployed SENT factory address}
-      REWARD_VAULT_ADDRESS: ${REWARD_VAULT_ADDRESS:?Set the deployed reward vault address}
+      RPC_URL: ${RPC_URL:?Set the Elysium RPC URL}
+      CHAIN_ID: ${CHAIN_ID:-99901}
+      FACTORY_ADDRESS: ${FACTORY_ADDRESS:-0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7}
+      HOOK_ADDRESS: ${HOOK_ADDRESS:-0x2709627671f0E3E791e1296738b54f7e06046acc}
+      ROUTER_ADDRESS: ${ROUTER_ADDRESS:-0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D}
+      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:-0x0B2cDEE782bBea1e812c50a23567C430F9067246}
       REALTIME_HOST: 0.0.0.0
       REALTIME_PORT: 8081
     depends_on:
       postgres:
+        condition: service_healthy
+      indexer:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9104/healthz >/dev/null || exit 1"]
@@ -112,30 +119,22 @@ services:
     environment:
       SERVICE: worker
       DATABASE_URL: postgres://sent:${POSTGRES_PASSWORD}@postgres:5432/sent
+      RPC_URL: ${RPC_URL:?Set the Elysium RPC URL}
+      CHAIN_ID: ${CHAIN_ID:-99901}
+      FACTORY_ADDRESS: ${FACTORY_ADDRESS:-0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7}
+      HOOK_ADDRESS: ${HOOK_ADDRESS:-0x2709627671f0E3E791e1296738b54f7e06046acc}
+      ROUTER_ADDRESS: ${ROUTER_ADDRESS:-0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D}
+      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:-0x0B2cDEE782bBea1e812c50a23567C430F9067246}
+      KEEPER_PRIVATE_KEY: ${KEEPER_PRIVATE_KEY:-}
+      KEEPER_MAX_SLIPPAGE_BPS: ${KEEPER_MAX_SLIPPAGE_BPS:-150}
+      KEEPER_MIN_FLUSH_QUOTE_WEI: ${KEEPER_MIN_FLUSH_QUOTE_WEI:-10000000000000000}
     depends_on:
       postgres:
         condition: service_healthy
       indexer:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9103/healthz >/dev/null || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
-
-  finalizer:
-    <<: *backend
-    environment:
-      SERVICE: finalizer
-      DATABASE_URL: postgres://sent:${POSTGRES_PASSWORD}@postgres:5432/sent
-    depends_on:
-      postgres:
-        condition: service_healthy
-      indexer:
-        condition: service_started
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9102/healthz >/dev/null || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -149,7 +148,11 @@ services:
       args:
         NEXT_PUBLIC_API_URL: https://${API_DOMAIN:?Set API_DOMAIN}
         NEXT_PUBLIC_REALTIME_URL: wss://${REALTIME_DOMAIN:?Set REALTIME_DOMAIN}
-        NEXT_PUBLIC_CHAIN_ID: ${CHAIN_ID:-999}
+        NEXT_PUBLIC_CHAIN_ID: ${CHAIN_ID:-99901}
+        NEXT_PUBLIC_FACTORY_ADDRESS: ${FACTORY_ADDRESS:-0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7}
+        NEXT_PUBLIC_HOOK_ADDRESS: ${HOOK_ADDRESS:-0x2709627671f0E3E791e1296738b54f7e06046acc}
+        NEXT_PUBLIC_ROUTER_ADDRESS: ${ROUTER_ADDRESS:-0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D}
+        NEXT_PUBLIC_PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:-0x0B2cDEE782bBea1e812c50a23567C430F9067246}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
@@ -190,25 +193,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-
-  # Keep transaction signing out of the default public stack. Enable the
-  # `keeper` profile only after a separate operator key has been provisioned.
-  keeper:
-    <<: *backend
-    profiles: ["keeper"]
-    environment:
-      SERVICE: keeper
-      DATABASE_URL: postgres://sent:${POSTGRES_PASSWORD}@postgres:5432/sent
-      RPC_URL: ${RPC_URL:?Set the HyperEVM RPC URL}
-      CHAIN_ID: ${CHAIN_ID:-999}
-      FACTORY_ADDRESS: ${FACTORY_ADDRESS:?Set the deployed SENT factory address}
-      REWARD_VAULT_ADDRESS: ${REWARD_VAULT_ADDRESS:?Set the deployed reward vault address}
-      KEEPER_PRIVATE_KEY: ${KEEPER_PRIVATE_KEY:-}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      indexer:
-        condition: service_started
 
 volumes:
   postgres-data:

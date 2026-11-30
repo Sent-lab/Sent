@@ -1,16 +1,13 @@
-# SENT — production Next.js image, separate from the API/worker runtime.
+# SENT v2 — production Next.js image for Kinetiq Elysium (99901 / 99801).
 #
-# NEXT_PUBLIC_* values are build-time values in Next.js. The production compose
-# file passes the public HTTPS/WSS origins as build args; no secrets belong here.
+# NEXT_PUBLIC_* values are baked at build time in Next.js. No secrets belong here;
+# default addresses point to the live Elysium Mainnet (99901) deployment.
 
 FROM node:22-alpine AS build
 
 RUN corepack enable
 WORKDIR /app
 
-# Copy every workspace manifest first. Source edits then reuse the dependency
-# layer during image rebuilds, which matters on a small ARM beta host. Keep this
-# list aligned with pnpm-workspace.yaml when adding or removing workspaces.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
 COPY apps/web/package.json apps/web/
 COPY packages/config/package.json packages/config/
@@ -20,28 +17,29 @@ COPY packages/economics/package.json packages/economics/
 COPY packages/observability/package.json packages/observability/
 COPY packages/realtime/package.json packages/realtime/
 COPY packages/sdk/package.json packages/sdk/
-COPY packages/stockback/package.json packages/stockback/
 COPY services/api/package.json services/api/
-COPY services/finalizer/package.json services/finalizer/
 COPY services/indexer/package.json services/indexer/
-COPY services/keeper/package.json services/keeper/
 COPY services/realtime/package.json services/realtime/
-COPY services/stockback/package.json services/stockback/
 COPY services/worker/package.json services/worker/
 COPY infra/package.json infra/
-COPY tests/e2e/package.json tests/e2e/
-COPY tests/integration/package.json tests/integration/
-COPY tests/load/package.json tests/load/
 RUN pnpm install --frozen-lockfile
 
 COPY . .
 
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_REALTIME_URL
-ARG NEXT_PUBLIC_CHAIN_ID=999
+ARG NEXT_PUBLIC_CHAIN_ID=99901
+ARG NEXT_PUBLIC_FACTORY_ADDRESS=0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7
+ARG NEXT_PUBLIC_HOOK_ADDRESS=0x2709627671f0E3E791e1296738b54f7e06046acc
+ARG NEXT_PUBLIC_ROUTER_ADDRESS=0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D
+ARG NEXT_PUBLIC_PROTOCOL_FEE_VAULT_ADDRESS=0x0B2cDEE782bBea1e812c50a23567C430F9067246
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 ENV NEXT_PUBLIC_REALTIME_URL=${NEXT_PUBLIC_REALTIME_URL}
 ENV NEXT_PUBLIC_CHAIN_ID=${NEXT_PUBLIC_CHAIN_ID}
+ENV NEXT_PUBLIC_FACTORY_ADDRESS=${NEXT_PUBLIC_FACTORY_ADDRESS}
+ENV NEXT_PUBLIC_HOOK_ADDRESS=${NEXT_PUBLIC_HOOK_ADDRESS}
+ENV NEXT_PUBLIC_ROUTER_ADDRESS=${NEXT_PUBLIC_ROUTER_ADDRESS}
+ENV NEXT_PUBLIC_PROTOCOL_FEE_VAULT_ADDRESS=${NEXT_PUBLIC_PROTOCOL_FEE_VAULT_ADDRESS}
 
 RUN mkdir -p /app/apps/web/public \
     && pnpm --filter @sent/web build

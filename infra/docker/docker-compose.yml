@@ -1,4 +1,4 @@
-# SENT v2 — local stack on Kinetiq Elysium (99901 / 99801).
+# SENT v2 — local full stack targeting Kinetiq Elysium Mainnet (99901).
 
 name: sent
 
@@ -26,16 +26,22 @@ services:
     environment:
       SERVICE: indexer
       DATABASE_URL: postgres://sent:sent@postgres:5432/sent
-      RPC_URL: ${RPC_URL:?RPC_URL must be set}
+      RPC_URL: ${RPC_URL:-https://rpc.elysium.kinetiq.xyz}
       CHAIN_ID: ${CHAIN_ID:-99901}
-      FACTORY_ADDRESS: ${FACTORY_ADDRESS:?FACTORY_ADDRESS must be set}
-      HOOK_ADDRESS: ${HOOK_ADDRESS:?HOOK_ADDRESS must be set}
-      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:?PROTOCOL_FEE_VAULT_ADDRESS must be set}
-      START_BLOCK: ${START_BLOCK:?Set START_BLOCK to the deployment block}
+      FACTORY_ADDRESS: ${FACTORY_ADDRESS:-0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7}
+      HOOK_ADDRESS: ${HOOK_ADDRESS:-0x2709627671f0E3E791e1296738b54f7e06046acc}
+      ROUTER_ADDRESS: ${ROUTER_ADDRESS:-0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D}
+      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:-0x0B2cDEE782bBea1e812c50a23567C430F9067246}
+      START_BLOCK: ${START_BLOCK:-13307707}
       CONFIRMATIONS: ${CONFIRMATIONS:-4}
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9101/healthz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
     restart: unless-stopped
 
   api:
@@ -45,11 +51,13 @@ services:
     environment:
       SERVICE: api
       DATABASE_URL: postgres://sent:sent@postgres:5432/sent
-      RPC_URL: ${RPC_URL:?RPC_URL must be set}
+      RPC_URL: ${RPC_URL:-https://rpc.elysium.kinetiq.xyz}
       CHAIN_ID: ${CHAIN_ID:-99901}
-      FACTORY_ADDRESS: ${FACTORY_ADDRESS:?FACTORY_ADDRESS must be set}
-      HOOK_ADDRESS: ${HOOK_ADDRESS:?HOOK_ADDRESS must be set}
-      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:?PROTOCOL_FEE_VAULT_ADDRESS must be set}
+      FACTORY_ADDRESS: ${FACTORY_ADDRESS:-0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7}
+      HOOK_ADDRESS: ${HOOK_ADDRESS:-0x2709627671f0E3E791e1296738b54f7e06046acc}
+      ROUTER_ADDRESS: ${ROUTER_ADDRESS:-0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D}
+      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:-0x0B2cDEE782bBea1e812c50a23567C430F9067246}
+      API_HOST: 0.0.0.0
       API_PORT: 8080
       API_ALLOWED_ORIGINS: ${API_ALLOWED_ORIGINS:-http://localhost:3000}
       API_TRUST_PROXY: ${API_TRUST_PROXY:-false}
@@ -59,9 +67,9 @@ services:
       postgres:
         condition: service_healthy
       indexer:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -74,17 +82,26 @@ services:
     environment:
       SERVICE: realtime
       DATABASE_URL: postgres://sent:sent@postgres:5432/sent
-      RPC_URL: ${RPC_URL:?RPC_URL must be set}
+      RPC_URL: ${RPC_URL:-https://rpc.elysium.kinetiq.xyz}
       CHAIN_ID: ${CHAIN_ID:-99901}
-      FACTORY_ADDRESS: ${FACTORY_ADDRESS:?FACTORY_ADDRESS must be set}
-      HOOK_ADDRESS: ${HOOK_ADDRESS:?HOOK_ADDRESS must be set}
-      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:?PROTOCOL_FEE_VAULT_ADDRESS must be set}
+      FACTORY_ADDRESS: ${FACTORY_ADDRESS:-0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7}
+      HOOK_ADDRESS: ${HOOK_ADDRESS:-0x2709627671f0E3E791e1296738b54f7e06046acc}
+      ROUTER_ADDRESS: ${ROUTER_ADDRESS:-0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D}
+      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:-0x0B2cDEE782bBea1e812c50a23567C430F9067246}
+      REALTIME_HOST: 0.0.0.0
       REALTIME_PORT: 8081
     ports:
       - "127.0.0.1:8081:8081"
     depends_on:
       postgres:
         condition: service_healthy
+      indexer:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9104/healthz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
     restart: unless-stopped
 
   worker:
@@ -96,15 +113,42 @@ services:
       DATABASE_URL: postgres://sent:sent@postgres:5432/sent
       RPC_URL: ${RPC_URL:-https://rpc.elysium.kinetiq.xyz}
       CHAIN_ID: ${CHAIN_ID:-99901}
-      FACTORY_ADDRESS: ${FACTORY_ADDRESS:-}
-      HOOK_ADDRESS: ${HOOK_ADDRESS:-}
-      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:-}
+      FACTORY_ADDRESS: ${FACTORY_ADDRESS:-0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7}
+      HOOK_ADDRESS: ${HOOK_ADDRESS:-0x2709627671f0E3E791e1296738b54f7e06046acc}
+      ROUTER_ADDRESS: ${ROUTER_ADDRESS:-0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D}
+      PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:-0x0B2cDEE782bBea1e812c50a23567C430F9067246}
       KEEPER_PRIVATE_KEY: ${KEEPER_PRIVATE_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
       indexer:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9103/healthz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+        NEXT_PUBLIC_REALTIME_URL: ${NEXT_PUBLIC_REALTIME_URL:-ws://localhost:8081}
+        NEXT_PUBLIC_CHAIN_ID: ${CHAIN_ID:-99901}
+        NEXT_PUBLIC_FACTORY_ADDRESS: ${FACTORY_ADDRESS:-0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7}
+        NEXT_PUBLIC_HOOK_ADDRESS: ${HOOK_ADDRESS:-0x2709627671f0E3E791e1296738b54f7e06046acc}
+        NEXT_PUBLIC_ROUTER_ADDRESS: ${ROUTER_ADDRESS:-0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D}
+        NEXT_PUBLIC_PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:-0x0B2cDEE782bBea1e812c50a23567C430F9067246}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+      realtime:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
