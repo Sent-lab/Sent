@@ -283,14 +283,14 @@ export function Field({ energy = 0.35 }: FieldProps): JSX.Element {
        * frame budget. A spatial hash would be faster and would be the wrong
        * trade — more code, more state, for a cost that is already paid.
        */
-      const linkAlpha = (trading ? 0.05 : 0.13) * (0.35 + e);
+      const linkAlpha = (trading ? 0.08 : 0.24) * (0.55 + e);
 
       if (linkAlpha > 0.008) {
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 1.1;
 
         for (let i = 0; i < projected.length; i++) {
           const a = projected[i]!;
-          if (a.near < 0.25) continue;
+          if (a.near < 0.2) continue;
 
           for (let j = i + 1; j < projected.length; j++) {
             const b = projected[j]!;
@@ -313,10 +313,15 @@ export function Field({ energy = 0.35 }: FieldProps): JSX.Element {
       }
 
       for (const p of projected) {
-        const r = 0.4 + p.near * 1.7;
-        // Cubed so the far field falls away steeply. A linear ramp leaves the
-        // distance looking like grey noise instead of distance.
-        const alpha = (trading ? 0.18 : 0.4) * p.near * p.near * p.near * (0.45 + e);
+        const r = 0.6 + p.near * 2.1;
+        const alpha = (trading ? 0.28 : 0.68) * p.near * p.near * (0.55 + e);
+
+        if (!trading && p.near > 0.72) {
+          ctx.fillStyle = `rgba(198, 246, 0, ${alpha * 0.22})`;
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, r * 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
         ctx.fillStyle = `rgba(232, 255, 120, ${alpha})`;
         ctx.beginPath();

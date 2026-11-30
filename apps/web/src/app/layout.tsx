@@ -3,6 +3,7 @@ import { Sora, JetBrains_Mono } from "next/font/google";
 import { TelemetryBar } from "../components/TelemetryBar.tsx";
 import { Nav } from "../components/Nav.tsx";
 import { Footer } from "../components/Footer.tsx";
+import { AmbientBackdrop } from "../components/AmbientBackdrop.tsx";
 import { Field } from "../components/Field.tsx";
 import { Reveal } from "../components/Reveal.tsx";
 import "./globals.css";
@@ -50,7 +51,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }):
   return (
     <html lang="en" className={`${sora.variable} ${jetbrains.variable}`}>
       <body>
-        <Field />
+        <AmbientBackdrop />
+        <Field energy={0.65} />
         <Reveal />
         <TelemetryBar />
         <Nav />

@@ -768,3 +768,220 @@ html:not([data-motion="on"]) .m-ambient {
 .safe-bottom {
   padding-bottom: max(var(--s-4), env(safe-area-inset-bottom));
 }
+
+/* ------------------------------------------------------------------------- */
+/* Living Background, Kinetic Motion & Signature Luxury Animations           */
+/* ------------------------------------------------------------------------- */
+
+.ambient-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ambient-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(198, 246, 0, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(198, 246, 0, 0.035) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse 80% 65% at 50% 25%, #000 10%, transparent 80%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 65% at 50% 25%, #000 10%, transparent 80%);
+  animation: grid-breathe 14s ease-in-out infinite;
+}
+
+.ambient-orb {
+  position: absolute;
+  border-radius: 999px;
+  filter: blur(90px);
+  will-change: transform, opacity;
+}
+
+.ambient-orb-1 {
+  width: 560px;
+  height: 560px;
+  top: -180px;
+  left: -80px;
+  background: radial-gradient(circle, rgba(198, 246, 0, 0.16) 0%, rgba(198, 246, 0, 0) 70%);
+  animation: orb-drift-1 18s ease-in-out infinite;
+}
+
+.ambient-orb-2 {
+  width: 520px;
+  height: 520px;
+  top: 8%;
+  right: -120px;
+  background: radial-gradient(circle, rgba(52, 211, 153, 0.13) 0%, rgba(52, 211, 153, 0) 70%);
+  animation: orb-drift-2 22s ease-in-out infinite;
+}
+
+.ambient-orb-3 {
+  width: 640px;
+  height: 440px;
+  bottom: -160px;
+  left: 28%;
+  background: radial-gradient(circle, rgba(198, 246, 0, 0.1) 0%, rgba(123, 160, 0, 0) 70%);
+  animation: orb-drift-3 26s ease-in-out infinite;
+}
+
+@keyframes grid-breathe {
+  0%, 100% { opacity: 0.7; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-6px); }
+}
+
+@keyframes orb-drift-1 {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(90px, 55px, 0) scale(1.12); }
+}
+
+@keyframes orb-drift-2 {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-85px, 75px, 0) scale(1.1); }
+}
+
+@keyframes orb-drift-3 {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(60px, -45px, 0) scale(1.14); }
+}
+
+/* Kinetic liquid shimmer text */
+.text-shimmer {
+  background: linear-gradient(
+    105deg,
+    #c6f600 0%,
+    #e8ff78 28%,
+    #ffffff 48%,
+    #c6f600 68%,
+    #7ba000 100%
+  );
+  background-size: 240% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer-flow 5.5s linear infinite;
+}
+
+@keyframes shimmer-flow {
+  0% { background-position: 0% center; }
+  100% { background-position: 240% center; }
+}
+
+/* Smooth staggered entrance animations (always play cleanly on load) */
+.anim-up {
+  animation: fade-slide-up 680ms var(--ease-out) both;
+}
+.anim-delay-1 { animation-delay: 80ms; }
+.anim-delay-2 { animation-delay: 160ms; }
+.anim-delay-3 { animation-delay: 240ms; }
+.anim-delay-4 { animation-delay: 320ms; }
+
+@keyframes fade-slide-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Gentle levitation for spotlight cards */
+.float-slow {
+  animation: float-slow 6.5s ease-in-out infinite;
+}
+
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-7px); }
+}
+
+/* Animated specular sheen on hero cards & primary buttons */
+.card-beam {
+  position: relative;
+  overflow: hidden;
+}
+.card-beam::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  background: linear-gradient(
+    115deg,
+    transparent 35%,
+    rgba(198, 246, 0, 0.14) 50%,
+    transparent 65%
+  );
+  background-size: 250% 100%;
+  animation: beam-sweep 6.5s ease-in-out infinite;
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+@keyframes beam-sweep {
+  0%, 100% { background-position: 180% 0; }
+  50% { background-position: -80% 0; }
+}
+
+/* Silky infinite horizontal ticker marquee */
+.marquee-wrap {
+  position: relative;
+  overflow: hidden;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(11, 14, 18, 0.55);
+  backdrop-filter: blur(12px);
+  mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent);
+}
+
+.marquee-track {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  width: max-content;
+  padding-block: 12px;
+  animation: marquee-scroll 34s linear infinite;
+}
+
+.marquee-wrap:hover .marquee-track {
+  animation-play-state: paused;
+}
+
+@keyframes marquee-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+/* Flowing SVG dash animation for the $SENT Flywheel diagram */
+.flow-dash {
+  stroke-dasharray: 7 7;
+  animation: dash-move 1.6s linear infinite;
+}
+
+@keyframes dash-move {
+  to { stroke-dashoffset: -28; }
+}
+
+/* Token photo drag-and-drop upload zone */
+.upload-dropzone {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 18px;
+  border-radius: 14px;
+  border: 1.5px dashed rgba(198, 246, 0, 0.32);
+  background: rgba(198, 246, 0, 0.03);
+  cursor: pointer;
+  transition: all var(--dur-fast) var(--ease-out);
+}
+
+.upload-dropzone:hover,
+.upload-dropzone-active {
+  border-color: var(--volt);
+  background: rgba(198, 246, 0, 0.08);
+  box-shadow: 0 0 24px rgba(198, 246, 0, 0.12);
+}
