@@ -14,6 +14,7 @@ import {
 } from "../lib/api.ts";
 import { truncateAddress, truncateHash } from "../lib/format.ts";
 import { useLive } from "../lib/live.ts";
+import { parseTokenMetadata } from "../lib/metadata.ts";
 import { Chart, TIMEFRAMES, type Candle } from "./Chart.tsx";
 import { DividendClaimCard } from "./DividendClaimCard.tsx";
 import { SwapPanelV4 } from "./SwapPanelV4.tsx";
@@ -104,6 +105,10 @@ export function TerminalWorkspace({
   const [chartLoading, setChartLoading] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nowSec, setNowSec] = useState<number | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState<boolean>(false);
+
+  const tokenMeta = useMemo(() => parseTokenMetadata(market.metadataUri), [market.metadataUri]);
+  const showAvatarImg = Boolean(tokenMeta.image) && !avatarFailed;
 
   // Tick 1s clock client-side for live anti-sniper countdown without SSR hydration mismatch
   useEffect(() => {
@@ -229,25 +234,36 @@ export function TerminalWorkspace({
         }}
       >
         {/* Left Identity Cluster */}
-        <div style={{ display: "grid", gap: "10px", minWidth: "260px" }}>
+        <div style={{ display: "grid", gap: "10px", minWidth: "260px", maxWidth: "660px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
             <div
               className="mono"
               style={{
-                width: "48px",
-                height: "48px",
-                borderRadius: "13px",
+                width: "54px",
+                height: "54px",
+                borderRadius: "14px",
+                overflow: "hidden",
                 background: "linear-gradient(135deg, rgba(198,246,0,0.2) 0%, rgba(16,20,24,0.95) 100%)",
-                border: "1px solid var(--volt-border)",
+                border: "1.5px solid var(--volt-border)",
+                boxShadow: showAvatarImg ? "0 0 18px rgba(198, 246, 0, 0.18)" : "none",
                 display: "grid",
                 placeItems: "center",
                 fontWeight: 800,
-                fontSize: "14px",
+                fontSize: "15px",
                 color: "var(--volt)",
                 flexShrink: 0,
               }}
             >
-              {market.symbol.slice(0, 3).toUpperCase()}
+              {showAvatarImg && tokenMeta.image ? (
+                <img
+                  src={tokenMeta.image}
+                  alt={`${market.symbol} token logo`}
+                  onError={() => setAvatarFailed(true)}
+                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                />
+              ) : (
+                market.symbol.slice(0, 3).toUpperCase()
+              )}
             </div>
 
             <div style={{ display: "grid", gap: "4px" }}>
@@ -282,7 +298,20 @@ export function TerminalWorkspace({
             </div>
           </div>
 
-          {/* 1-Click Copy Address Chips */}
+          {tokenMeta.description && (
+            <p
+              style={{
+                fontSize: "13px",
+                color: "var(--text-secondary)",
+                lineHeight: 1.5,
+                maxWidth: "600px",
+              }}
+            >
+              {tokenMeta.description}
+            </p>
+          )}
+
+          {/* 1-Click Copy Address Chips + Optional Social Links */}
           <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
             <CopyAddressChip
               label="Token"
@@ -304,6 +333,39 @@ export function TerminalWorkspace({
               copied={copiedKey === "creator"}
               onCopy={() => void handleCopy("creator", market.creator)}
             />
+            {tokenMeta.twitter && (
+              <a
+                href={tokenMeta.twitter}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-subtle mono"
+                style={{ padding: "4px 9px", fontSize: "11px", color: "var(--volt)" }}
+              >
+                X ↗
+              </a>
+            )}
+            {tokenMeta.website && (
+              <a
+                href={tokenMeta.website}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-subtle mono"
+                style={{ padding: "4px 9px", fontSize: "11px", color: "var(--volt)" }}
+              >
+                Website ↗
+              </a>
+            )}
+            {tokenMeta.telegram && (
+              <a
+                href={tokenMeta.telegram}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-subtle mono"
+                style={{ padding: "4px 9px", fontSize: "11px", color: "var(--volt)" }}
+              >
+                Telegram ↗
+              </a>
+            )}
           </div>
         </div>
 

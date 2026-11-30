@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { JSX } from "react";
+import { useMemo, useRef, useState } from "react";
+import type { ChangeEvent, DragEvent, JSX, KeyboardEvent } from "react";
 import { padHex, parseUnits, stringToHex } from "viem";
 import {
   CURATED_QUOTES_99901,
@@ -11,6 +11,7 @@ import {
 } from "@sent/config";
 import { buildApproveIntent, buildLaunchIntent, type TransactionIntent } from "@sent/sdk";
 import { fallbackAppConfig, type AppConfig } from "../lib/api.ts";
+import { encodeTokenMetadata } from "../lib/metadata.ts";
 import { useWallet } from "../lib/wallet.ts";
 import { ReviewCalldataModal } from "./ReviewCalldataModal.tsx";
 
@@ -19,31 +20,27 @@ interface Props {
   readonly initialPreset?: string;
 }
 
-type PresetId = "stock_dividend" | "deflationary" | "antisniper" | "fair_launch";
+type RewardStyleId = "stock_dividend" | "deflationary" | "creator_focus" | "fair_launch";
 
-interface BlueprintPreset {
-  readonly id: PresetId;
+interface RewardStyleOption {
+  readonly id: RewardStyleId;
   readonly name: string;
-  readonly tag: string;
+  readonly badge?: string;
   readonly summary: string;
   readonly taxPct: number;
-  readonly antiSniperMin: number;
-  readonly antiSniperStartPct: number;
   readonly creatorPct: number;
   readonly burnPct: number;
   readonly holderPct: number;
   readonly rewardSymbol: string;
 }
 
-const BLUEPRINT_PRESETS: readonly BlueprintPreset[] = [
+const REWARD_STYLES: readonly RewardStyleOption[] = [
   {
     id: "stock_dividend",
-    name: "Stock Dividend Machine",
-    tag: "FLAGSHIP",
-    summary: "5% tax · 50% wNVDAx / 30% Burn / 20% Creator",
+    name: "Stock Dividends",
+    badge: "Recommended",
+    summary: "5% tax · 50% Stock Rewards · 30% Burn · 20% Creator",
     taxPct: 5,
-    antiSniperMin: 0,
-    antiSniperStartPct: 50,
     creatorPct: 20,
     burnPct: 30,
     holderPct: 50,
@@ -51,38 +48,29 @@ const BLUEPRINT_PRESETS: readonly BlueprintPreset[] = [
   },
   {
     id: "deflationary",
-    name: "Deflationary Meme",
-    tag: "HYPER-BURN",
-    summary: "3% tax · 70% Burn to 0xdead / 30% Creator",
+    name: "Buyback & Burn",
+    summary: "3% tax · 70% Burn · 30% Creator",
     taxPct: 3,
-    antiSniperMin: 0,
-    antiSniperStartPct: 50,
     creatorPct: 30,
     burnPct: 70,
     holderPct: 0,
     rewardSymbol: "wNVDAx",
   },
   {
-    id: "antisniper",
-    name: "Anti-Sniper Fortress",
-    tag: "MEV SHIELD",
-    summary: "5% tax · 15m 50%→0% decay · 50% wSPYx",
-    taxPct: 5,
-    antiSniperMin: 15,
-    antiSniperStartPct: 50,
-    creatorPct: 20,
+    id: "creator_focus",
+    name: "Creator Focus",
+    summary: "3% tax · 70% Creator · 30% Burn",
+    taxPct: 3,
+    creatorPct: 70,
     burnPct: 30,
-    holderPct: 50,
-    rewardSymbol: "wSPYx",
+    holderPct: 0,
+    rewardSymbol: "wNVDAx",
   },
   {
     id: "fair_launch",
-    name: "Pure Fair Launch",
-    tag: "0% TAX",
-    summary: "0% tax · 0m anti-sniper · Vanilla V4 Pool",
+    name: "Fair Launch",
+    summary: "0% tax · Pure V4 pool",
     taxPct: 0,
-    antiSniperMin: 0,
-    antiSniperStartPct: 50,
     creatorPct: 0,
     burnPct: 0,
     holderPct: 0,
@@ -98,13 +86,56 @@ const ANTI_SNIPER_WINDOWS = [
   { minutes: 30, label: "30m" },
 ] as const;
 
-const SECURITY_GUARANTEES = [
-  { label: "1,000,000,000 Fixed Supply", detail: "Zero mint authority" },
-  { label: "0% Transfer Tax", detail: "Swaps only · wallet-to-wallet free" },
-  { label: "Permanent V4 LP Lock", detail: "beforeRemoveLiquidity reverts" },
-  { label: "Unlocked Creator Fee", detail: "Claimable from block 1" },
-  { label: "Lower-Only / Lockable Tax", detail: "Creator can never raise tax" },
-] as const;
+const ACCEPTED_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+  "image/gif",
+]);
+const MAX_RAW_IMAGE_BYTES = 10 * 1024 * 1024;
+const TARGET_AVATAR_PX = 160;
+
+interface BootConfig {
+  readonly styleId: RewardStyleId | null;
+  readonly taxPct: number;
+  readonly antiSniperMin: number;
+  readonly antiSniperStartPct: number;
+  readonly creatorPct: number;
+  readonly burnPct: number;
+  readonly holderPct: number;
+  readonly rewardSymbol: string;
+  readonly openAdvanced: boolean;
+}
+
+function resolveBootConfig(initialPreset?: string): BootConfig {
+  const normalized = initialPreset?.trim().toLowerCase();
+  if (normalized === "antisniper") {
+    return {
+      styleId: "stock_dividend",
+      taxPct: 5,
+      antiSniperMin: 15,
+      antiSniperStartPct: 50,
+      creatorPct: 20,
+      burnPct: 30,
+      holderPct: 50,
+      rewardSymbol: "wSPYx",
+      openAdvanced: true,
+    };
+  }
+  const matched = REWARD_STYLES.find((s) => s.id === normalized) ?? REWARD_STYLES[0]!;
+  return {
+    styleId: matched.id,
+    taxPct: matched.taxPct,
+    antiSniperMin: 0,
+    antiSniperStartPct: 50,
+    creatorPct: matched.creatorPct,
+    burnPct: matched.burnPct,
+    holderPct: matched.holderPct,
+    rewardSymbol: matched.rewardSymbol,
+    openAdvanced: false,
+  };
+}
 
 function resolveRewardAddress(symbol: string): `0x${string}` {
   return (
@@ -114,15 +145,9 @@ function resolveRewardAddress(symbol: string): `0x${string}` {
   );
 }
 
-function resolveInitialPreset(initialPreset?: string): BlueprintPreset {
-  const normalized = initialPreset?.trim().toLowerCase();
-  const matched = BLUEPRINT_PRESETS.find((p) => p.id === normalized);
-  return matched ?? BLUEPRINT_PRESETS[0]!;
-}
-
 function kindBadgeLabel(asset: CuratedQuoteAsset): string {
   if (asset.native) return "Native";
-  if (asset.kind === "stock") return "xStock";
+  if (asset.kind === "stock") return "Stock";
   if (asset.kind === "stable") return "Stable";
   return "Crypto";
 }
@@ -132,27 +157,132 @@ function clampPct(value: number): number {
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 
+function tickerInitials(symbol: string): string {
+  const clean = symbol.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  if (clean.length >= 2) return clean.slice(0, 2);
+  return (clean || "SN").padEnd(2, "X");
+}
+
+function devBuyChipsForQuote(asset: CuratedQuoteAsset): readonly string[] {
+  if (asset.native) return ["0", "0.1", "0.5", "1", "5"];
+  if (asset.kind === "stable") return ["0", "10", "50", "100", "500"];
+  return ["0", "0.1", "0.5", "1", "5"];
+}
+
+function normalizeSocialUrl(raw: string, kind: "x" | "website" | "telegram"): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (kind === "x") {
+    if (trimmed.startsWith("@")) return `https://x.com/${trimmed.slice(1)}`;
+    if (/^(x\.com|twitter\.com)\//i.test(trimmed)) return `https://${trimmed}`;
+    return `https://x.com/${trimmed}`;
+  }
+  if (kind === "telegram") {
+    if (trimmed.startsWith("@")) return `https://t.me/${trimmed.slice(1)}`;
+    if (/^(t\.me|telegram\.me)\//i.test(trimmed)) return `https://${trimmed}`;
+    return `https://t.me/${trimmed}`;
+  }
+  return `https://${trimmed}`;
+}
+
+function estimateDataUriKb(dataUri: string): string {
+  const bytes = Math.round((dataUri.length * 3) / 4);
+  const kb = bytes / 1024;
+  return kb < 10 ? `${kb.toFixed(1)} KB` : `${Math.round(kb)} KB`;
+}
+
+/** Resizes & center-crops an uploaded image file to a crisp 160x160 square WebP/JPEG data URI. */
+async function compressTokenPhoto(file: File): Promise<string> {
+  const lowerName = file.name.toLowerCase();
+  const extAllowed = /\.(png|jpe?g|webp|gif)$/.test(lowerName);
+  if (!ACCEPTED_MIME_TYPES.has(file.type) && !extAllowed) {
+    throw new Error("Unsupported format. Use PNG, JPG, WebP, or GIF.");
+  }
+  if (file.size > MAX_RAW_IMAGE_BYTES) {
+    throw new Error("Image is too large (max 10 MB before compression).");
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Could not read image file."));
+      el.src = objectUrl;
+    });
+
+    const canvas = document.createElement("canvas");
+    canvas.width = TARGET_AVATAR_PX;
+    canvas.height = TARGET_AVATAR_PX;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas unavailable in this browser.");
+
+    const sw = img.naturalWidth || img.width;
+    const sh = img.naturalHeight || img.height;
+    const side = Math.min(sw, sh);
+    const sx = Math.floor((sw - side) / 2);
+    const sy = Math.floor((sh - side) / 2);
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.clearRect(0, 0, TARGET_AVATAR_PX, TARGET_AVATAR_PX);
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, TARGET_AVATAR_PX, TARGET_AVATAR_PX);
+
+    let dataUrl = canvas.toDataURL("image/webp", 0.78);
+    const mime = dataUrl.startsWith("data:image/webp") ? "image/webp" : "image/jpeg";
+    if (mime === "image/jpeg") {
+      dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+    }
+    // Keep on-chain calldata lightweight (~3-6 KB target)
+    if (dataUrl.length > 12_000) {
+      dataUrl = canvas.toDataURL(mime, 0.62);
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element {
   const appConfig = config ?? fallbackAppConfig();
   const wallet = useWallet();
-  const boot = useMemo(() => resolveInitialPreset(initialPreset), [initialPreset]);
+  const boot = useMemo(() => resolveBootConfig(initialPreset), [initialPreset]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [activePreset, setActivePreset] = useState<PresetId | null>(boot.id);
+  // Step 1: Token Details
   const [name, setName] = useState("");
   const [symbol, setSymbol] = useState("");
-  const [metadataUri, setMetadataUri] = useState("");
+  const [description, setDescription] = useState("");
+  const [photoDataUri, setPhotoDataUri] = useState<string | null>(null);
+  const [photoFileName, setPhotoFileName] = useState<string | null>(null);
+  const [photoUrlInput, setPhotoUrlInput] = useState("");
+  const [showUrlToggle, setShowUrlToggle] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [isCompressing, setIsCompressing] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+
+  // Collapsible Social Links (closed by default)
+  const [showSocials, setShowSocials] = useState(false);
+  const [twitter, setTwitter] = useState("");
+  const [website, setWebsite] = useState("");
+  const [telegram, setTelegram] = useState("");
+
+  // Step 2: Pair & Rewards
   const [quoteAddr, setQuoteAddr] = useState<`0x${string}`>(NATIVE_HYPE_ADDRESS);
+  const [activeStyle, setActiveStyle] = useState<RewardStyleId | null>(boot.styleId);
   const [taxPct, setTaxPct] = useState<number>(boot.taxPct);
   const [antiSniperMin, setAntiSniperMin] = useState<number>(boot.antiSniperMin);
   const [antiSniperStartPct, setAntiSniperStartPct] = useState<number>(boot.antiSniperStartPct);
-
   const [creatorPct, setCreatorPct] = useState<number>(boot.creatorPct);
   const [burnPct, setBurnPct] = useState<number>(boot.burnPct);
   const [holderPct, setHolderPct] = useState<number>(boot.holderPct);
   const [rewardAddr, setRewardAddr] = useState<`0x${string}`>(() => resolveRewardAddress(boot.rewardSymbol));
-  const [devBuy, setDevBuy] = useState("0");
+  const [showAdvanced, setShowAdvanced] = useState<boolean>(boot.openAdvanced);
   const [saltText, setSaltText] = useState("SENT");
-  const [hoveredSlice, setHoveredSlice] = useState<"creator" | "burn" | "holder" | null>(null);
+
+  // Step 3: Optional Initial Buy & Launch
+  const [devBuy, setDevBuy] = useState("0");
   const [intent, setIntent] = useState<TransactionIntent | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -171,20 +301,94 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
   const splitSum = creatorPct + burnPct + holderPct;
   const needsVault = taxPct > 0 || antiSniperMin > 0;
 
-  const applyPreset = (preset: BlueprintPreset) => {
-    setActivePreset(preset.id);
-    setTaxPct(preset.taxPct);
-    setAntiSniperMin(preset.antiSniperMin);
-    setAntiSniperStartPct(preset.antiSniperStartPct);
-    setCreatorPct(preset.creatorPct);
-    setBurnPct(preset.burnPct);
-    setHolderPct(preset.holderPct);
-    setRewardAddr(resolveRewardAddress(preset.rewardSymbol));
+  // Resolved image (uploaded file takes precedence over optional pasted URL)
+  const resolvedImage = useMemo(() => {
+    if (photoDataUri) return photoDataUri;
+    const trimmed = photoUrlInput.trim();
+    if (trimmed.startsWith("https://") || trimmed.startsWith("http://") || trimmed.startsWith("data:image/")) {
+      return trimmed;
+    }
+    return null;
+  }, [photoDataUri, photoUrlInput]);
+
+  const filledSocialCount = [twitter, website, telegram].filter((s) => s.trim().length > 0).length;
+
+  const processPhotoFile = async (file: File) => {
+    setPhotoError(null);
+    setIsCompressing(true);
+    try {
+      const compressed = await compressTokenPhoto(file);
+      setPhotoDataUri(compressed);
+      setPhotoFileName(file.name);
+      setPhotoUrlInput("");
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : "Failed to process image.");
+    } finally {
+      setIsCompressing(false);
+    }
+  };
+
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      void processPhotoFile(file);
+    }
+    e.target.value = "";
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      void processPhotoFile(file);
+    }
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isDragging) setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  };
+
+  const handleDropzoneKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fileInputRef.current?.click();
+    }
+  };
+
+  const handleRemovePhoto = () => {
+    setPhotoDataUri(null);
+    setPhotoFileName(null);
+    setPhotoUrlInput("");
+    setPhotoError(null);
+  };
+
+  const applyRewardStyle = (style: RewardStyleOption) => {
+    setActiveStyle(style.id);
+    setTaxPct(style.taxPct);
+    setCreatorPct(style.creatorPct);
+    setBurnPct(style.burnPct);
+    setHolderPct(style.holderPct);
+    if (style.id === "fair_launch") {
+      setAntiSniperMin(0);
+    }
+    if (style.holderPct > 0) {
+      setRewardAddr(resolveRewardAddress(style.rewardSymbol));
+    }
     setFormError(null);
   };
 
   const handleAutoBalance = () => {
-    setActivePreset(null);
+    setActiveStyle(null);
     if (splitSum === 0) {
       setCreatorPct(20);
       setBurnPct(30);
@@ -203,7 +407,7 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
   const handleReview = () => {
     setFormError(null);
     if (!name.trim() || !symbol.trim()) {
-      setFormError("Enter token name and ticker symbol.");
+      setFormError("Enter a token name and ticker symbol.");
       return;
     }
     if (!appConfig.contracts.factory) {
@@ -215,7 +419,7 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
       return;
     }
     if (!wallet.address && needsVault && creatorPct > 0) {
-      setFormError("Connect wallet so your address can be set as the unlocked Creator fee recipient.");
+      setFormError("Connect your wallet so your address can receive Creator fees.");
       return;
     }
 
@@ -223,9 +427,17 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
     try {
       devBuyWei = devBuy.trim() ? parseUnits(devBuy.trim(), selectedQuote.decimals) : 0n;
     } catch {
-      setFormError("Invalid Dev Buy amount.");
+      setFormError("Invalid Initial Dev Buy amount.");
       return;
     }
+
+    const encodedMetadata = encodeTokenMetadata({
+      image: resolvedImage,
+      description,
+      twitter: normalizeSocialUrl(twitter, "x"),
+      website: normalizeSocialUrl(website, "website"),
+      telegram: normalizeSocialUrl(telegram, "telegram"),
+    });
 
     const saltHex = padHex(stringToHex((saltText.trim() || "SENT").slice(0, 32), { size: 32 }), { size: 32 });
     const built = buildLaunchIntent({
@@ -233,7 +445,7 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
       factory: appConfig.contracts.factory,
       name: name.trim(),
       symbol: symbol.trim().toUpperCase(),
-      metadataUri: metadataUri.trim(),
+      metadataUri: encodedMetadata,
       quote: selectedQuote.address,
       quoteSymbol: selectedQuote.symbol,
       salt: saltHex,
@@ -253,1013 +465,1106 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
   };
 
   // Preview derived values
-  const previewSymbol = (symbol.trim() || "SENTX").toUpperCase().slice(0, 12);
-  const previewName = name.trim() || "Untitled Elysium Token";
+  const previewSymbol = (symbol.trim() || "TOKEN").toUpperCase().slice(0, 12);
+  const previewName = name.trim() || "Your Token Name";
+  const previewInitials = tickerInitials(previewSymbol);
   const devBuyNumeric = Number(devBuy.trim());
-  const needsErc20Approve =
-    !selectedQuote.native && Number.isFinite(devBuyNumeric) && devBuyNumeric > 0 && Boolean(appConfig.contracts.factory);
+  const hasDevBuy = Number.isFinite(devBuyNumeric) && devBuyNumeric > 0;
+  const needsErc20Approve = !selectedQuote.native && hasDevBuy && Boolean(appConfig.contracts.factory);
+  const devBuyChips = devBuyChipsForQuote(selectedQuote);
 
-  // Donut Chart geometry (r = 54, circumference ≈ 339.292)
-  const radius = 54;
-  const circumference = 2 * Math.PI * radius;
-  const normTotal = splitSum > 0 ? splitSum : 100;
-  const creatorFrac = needsVault ? creatorPct / normTotal : 0;
-  const burnFrac = needsVault ? burnPct / normTotal : 0;
-  const holderFrac = needsVault ? holderPct / normTotal : 0;
-
-  const creatorLen = creatorFrac * circumference;
-  const burnLen = burnFrac * circumference;
-  const holderLen = holderFrac * circumference;
-
-  // Anti-sniper curve SVG geometry
-  const curveW = 320;
-  const curveH = 128;
-  const padL = 34;
-  const padR = 16;
-  const padT = 14;
-  const padB = 24;
-  const plotW = curveW - padL - padR;
-  const plotH = curveH - padT - padB;
-  const peakFeePct = antiSniperMin > 0 ? Math.min(100, taxPct + antiSniperStartPct) : taxPct;
-  const steadyFeePct = taxPct;
-  const yForPct = (pct: number) => padT + ((100 - Math.max(0, Math.min(100, pct))) / 100) * plotH;
-
-  const startY = yForPct(peakFeePct);
-  const endY = yForPct(steadyFeePct);
-  const decayEndX = antiSniperMin > 0 ? padL + plotW * 0.72 : padL;
-  const curvePath =
-    antiSniperMin > 0
-      ? `M ${padL} ${startY} L ${decayEndX} ${endY} L ${padL + plotW} ${endY}`
-      : `M ${padL} ${endY} L ${padL + plotW} ${endY}`;
-  const areaPath =
-    antiSniperMin > 0
-      ? `${curvePath} L ${padL + plotW} ${padT + plotH} L ${padL} ${padT + plotH} Z`
-      : `${curvePath} L ${padL + plotW} ${padT + plotH} L ${padL} ${padT + plotH} Z`;
+  // Horizontal Vault Split Bar percentages
+  const barTotal = splitSum > 0 ? splitSum : 100;
+  const creatorBarW = needsVault ? (creatorPct / barTotal) * 100 : 0;
+  const burnBarW = needsVault ? (burnPct / barTotal) * 100 : 0;
+  const holderBarW = needsVault ? (holderPct / barTotal) * 100 : 0;
 
   return (
-    <div style={{ display: "grid", gap: "24px" }}>
-      {/* Top 1-Click Quant Blueprint Presets Bar */}
-      <section style={{ display: "grid", gap: "10px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-          <span className="eyebrow">1-CLICK QUANT BLUEPRINTS</span>
-          <span style={{ fontSize: "12px", color: "var(--text-dim)" }}>
-            Auto-configures V4 Hook tax, Anti-Sniper decay &amp; on-chain SentVault routing
-          </span>
-        </div>
+    <div className="grid-studio">
+      {/* LEFT COLUMN: Simple 3-Step Form */}
+      <div style={{ display: "grid", gap: "18px" }}>
+        {/* STEP 1: Token Details */}
+        <section className="glass-card anim-up" style={cardStyle}>
+          <div style={headerRowStyle}>
+            <span className="eyebrow">1 · TOKEN DETAILS</span>
+            <span style={{ fontSize: "12px", color: "var(--text-dim)" }}>Photo, name &amp; ticker</span>
+          </div>
 
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-            gap: "12px",
-          }}
-        >
-          {BLUEPRINT_PRESETS.map((preset) => {
-            const isSelected = activePreset === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => applyPreset(preset)}
-                className={isSelected ? "glass-card-volt" : "glass-card-interactive"}
-                style={{
-                  textAlign: "left",
-                  padding: "14px 16px",
-                  display: "grid",
-                  gap: "6px",
-                  borderRadius: "14px",
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                  <span style={{ fontWeight: 700, fontSize: "13.5px", color: isSelected ? "var(--volt)" : "var(--text)" }}>
-                    {preset.name}
-                  </span>
-                  <span className={isSelected ? "pill-volt" : "pill"} style={{ padding: "2px 7px", fontSize: "10px" }}>
-                    {preset.tag}
-                  </span>
-                </div>
-                <span className="mono" style={{ fontSize: "11.5px", color: "var(--text-dim)", lineHeight: 1.4 }}>
-                  {preset.summary}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+          {/* Token Photo Upload Dropzone */}
+          <div style={{ display: "grid", gap: "8px" }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif"
+              onChange={handleFileChange}
+              style={{ display: "none" }}
+              aria-label="Upload token photo"
+            />
 
-      {/* 2-Column Flagship Vault Architect */}
-      <div className="grid-studio">
-        {/* LEFT COLUMN: 4 Razor-Sharp Steps */}
-        <div style={{ display: "grid", gap: "20px" }}>
-          {/* STEP 1: Token Identity & Quote Pair */}
-          <section className="glass-card" style={stepCardStyle}>
-            <div style={stepHeaderStyle}>
-              <span className="eyebrow">01 · TOKEN IDENTITY &amp; QUOTE PAIR</span>
-              <span className="pill" style={{ fontSize: "10.5px" }}>
-                DIRECT UNISWAP V4 · BLOCK 1
-              </span>
-            </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "12px" }}>
-              <label style={labelStyle}>
-                <span>Token Name</span>
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="NVDA Ape"
-                  className="input-luxury"
-                />
-              </label>
-              <label style={labelStyle}>
-                <span>Ticker Symbol</span>
-                <input
-                  value={symbol}
-                  onChange={(e) => setSymbol(e.target.value.toUpperCase())}
-                  placeholder="NVDAAPE"
-                  className="input-luxury mono"
-                />
-              </label>
-            </div>
-
-            <label style={labelStyle}>
-              <span>Metadata URI (IPFS / HTTPS)</span>
-              <input
-                value={metadataUri}
-                onChange={(e) => setMetadataUri(e.target.value)}
-                placeholder="ipfs://Qm..."
-                className="input-luxury mono"
-              />
-            </label>
-
-            <div style={{ display: "grid", gap: "10px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                <span style={{ fontSize: "12px", color: "var(--text-dim)", fontWeight: 600 }}>
-                  Quote Pair Asset (0 HYPE Launch Fee)
-                </span>
-                <span className="mono" style={{ fontSize: "11px", color: "var(--volt)" }}>
-                  Selected: {selectedQuote.symbol} ({selectedQuote.decimals} dec)
-                </span>
-              </div>
-
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => fileInputRef.current?.click()}
+              onKeyDown={handleDropzoneKeyDown}
+              onDrop={handleDrop}
+              onDragOver={handleDragOver}
+              onDragEnter={handleDragOver}
+              onDragLeave={handleDragLeave}
+              className={isDragging ? "upload-dropzone upload-dropzone-active" : "upload-dropzone"}
+            >
+              {/* Thumbnail or Upload Icon */}
               <div
                 style={{
+                  width: "64px",
+                  height: "64px",
+                  borderRadius: "16px",
+                  overflow: "hidden",
+                  border: resolvedImage ? "1.5px solid var(--volt)" : "1px solid var(--border-strong)",
+                  background: "radial-gradient(circle at 30% 25%, rgba(198, 246, 0, 0.14) 0%, #090c10 100%)",
                   display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(145px, 1fr))",
-                  gap: "8px",
+                  placeItems: "center",
+                  flexShrink: 0,
+                  boxShadow: resolvedImage ? "0 0 20px rgba(198, 246, 0, 0.2)" : "none",
                 }}
               >
-                {CURATED_QUOTES_99901.map((q) => {
-                  const active = q.address.toLowerCase() === quoteAddr.toLowerCase();
+                {resolvedImage ? (
+                  <img
+                    src={resolvedImage}
+                    alt="Token preview"
+                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                  />
+                ) : (
+                  <svg
+                    width="24"
+                    height="24"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="var(--volt)"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="17 8 12 3 7 8" />
+                    <line x1="12" y1="3" x2="12" y2="15" />
+                  </svg>
+                )}
+              </div>
+
+              <div style={{ flex: 1, minWidth: 0, display: "grid", gap: "4px" }}>
+                <div style={{ fontWeight: 700, fontSize: "14px", color: "var(--text)" }}>
+                  {isCompressing
+                    ? "Optimizing token photo..."
+                    : resolvedImage
+                      ? photoFileName ?? "Token photo ready"
+                      : isDragging
+                        ? "Drop your image here"
+                        : "Upload token photo"}
+                </div>
+                <div style={{ fontSize: "12px", color: "var(--text-dim)", lineHeight: 1.4 }}>
+                  {photoDataUri ? (
+                    <span className="mono" style={{ color: "var(--volt)" }}>
+                      {estimateDataUriKb(photoDataUri)} · 160×160 · Click or drop to replace
+                    </span>
+                  ) : resolvedImage ? (
+                    <span>Using image URL · Click or drop a file to replace</span>
+                  ) : (
+                    <span>Drag &amp; drop or click to pick a file (PNG, JPG, WebP, GIF)</span>
+                  )}
+                </div>
+              </div>
+
+              {resolvedImage && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleRemovePhoto();
+                  }}
+                  className="btn-subtle"
+                  style={{
+                    padding: "6px 10px",
+                    fontSize: "11.5px",
+                    borderColor: "rgba(251, 113, 133, 0.35)",
+                    color: "var(--down)",
+                    flexShrink: 0,
+                  }}
+                >
+                  Remove photo
+                </button>
+              )}
+            </div>
+
+            {photoError && (
+              <div style={{ fontSize: "12px", color: "var(--down)" }}>{photoError}</div>
+            )}
+
+            {/* Optional subtle image URL toggle (hidden by default) */}
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => setShowUrlToggle((prev) => !prev)}
+                style={{
+                  fontSize: "11.5px",
+                  color: "var(--text-dim)",
+                  textDecoration: "underline",
+                  textUnderlineOffset: "3px",
+                }}
+              >
+                {showUrlToggle ? "Hide image URL" : "Or paste image URL"}
+              </button>
+            </div>
+
+            {showUrlToggle && (
+              <input
+                value={photoUrlInput}
+                onChange={(e) => {
+                  setPhotoDataUri(null);
+                  setPhotoFileName(null);
+                  setPhotoUrlInput(e.target.value);
+                }}
+                placeholder="https://example.com/token-logo.png"
+                className="input-luxury mono"
+                style={{ fontSize: "12.5px" }}
+              />
+            )}
+          </div>
+
+          {/* Name & Ticker Side by Side */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "12px" }}>
+            <label style={labelStyle}>
+              <span>Token Name *</span>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Elysium Ape"
+                className="input-luxury"
+              />
+            </label>
+            <label style={labelStyle}>
+              <span>Ticker Symbol *</span>
+              <div style={{ position: "relative" }}>
+                <span
+                  className="mono"
+                  style={{
+                    position: "absolute",
+                    left: "13px",
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    color: "var(--volt)",
+                    fontWeight: 700,
+                    fontSize: "14px",
+                    pointerEvents: "none",
+                  }}
+                >
+                  $
+                </span>
+                <input
+                  value={symbol}
+                  onChange={(e) => setSymbol(e.target.value.replace(/^\$+/, "").toUpperCase())}
+                  placeholder="EAPE"
+                  className="input-luxury mono"
+                  style={{ paddingLeft: "26px" }}
+                />
+              </div>
+            </label>
+          </div>
+
+          {/* Optional Short Description */}
+          <label style={labelStyle}>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span>Short Description (optional)</span>
+              <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
+                {description.length}/240
+              </span>
+            </div>
+            <textarea
+              rows={2}
+              maxLength={240}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="What makes your token fun or special?"
+              className="input-luxury"
+              style={{ resize: "vertical", minHeight: "64px" }}
+            />
+          </label>
+
+          {/* Collapsible Social Links (closed by default) */}
+          <div style={{ borderTop: "1px solid var(--border)", paddingTop: "12px", display: "grid", gap: "12px" }}>
+            <button
+              type="button"
+              onClick={() => setShowSocials((prev) => !prev)}
+              aria-expanded={showSocials}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                width: "100%",
+                fontSize: "13px",
+                fontWeight: 600,
+                color: "var(--text-secondary)",
+              }}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                <span>Add Social Links (X, Website, Telegram)</span>
+                {filledSocialCount > 0 && (
+                  <span className="pill-volt mono" style={{ padding: "1px 7px", fontSize: "10px" }}>
+                    {filledSocialCount} added
+                  </span>
+                )}
+              </span>
+              <span style={{ color: "var(--text-dim)", fontSize: "12px" }}>{showSocials ? "▴" : "▾"}</span>
+            </button>
+
+            {showSocials && (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "10px" }}>
+                <label style={labelStyle}>
+                  <span>X (Twitter)</span>
+                  <input
+                    value={twitter}
+                    onChange={(e) => setTwitter(e.target.value)}
+                    placeholder="https://x.com/..."
+                    className="input-luxury"
+                    style={{ fontSize: "13px" }}
+                  />
+                </label>
+                <label style={labelStyle}>
+                  <span>Website</span>
+                  <input
+                    value={website}
+                    onChange={(e) => setWebsite(e.target.value)}
+                    placeholder="https://..."
+                    className="input-luxury"
+                    style={{ fontSize: "13px" }}
+                  />
+                </label>
+                <label style={labelStyle}>
+                  <span>Telegram</span>
+                  <input
+                    value={telegram}
+                    onChange={(e) => setTelegram(e.target.value)}
+                    placeholder="https://t.me/..."
+                    className="input-luxury"
+                    style={{ fontSize: "13px" }}
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* STEP 2: Pair & Rewards */}
+        <section className="glass-card anim-up anim-delay-1" style={cardStyle}>
+          <div style={headerRowStyle}>
+            <span className="eyebrow">2 · PAIR &amp; REWARDS</span>
+            <span className="mono" style={{ fontSize: "11.5px", color: "var(--text-dim)" }}>
+              Paired on Uniswap V4
+            </span>
+          </div>
+
+          {/* Quote Pair Pills */}
+          <div style={{ display: "grid", gap: "8px" }}>
+            <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--text-secondary)" }}>Quote Pair</span>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {CURATED_QUOTES_99901.map((q) => {
+                const active = q.address.toLowerCase() === quoteAddr.toLowerCase();
+                return (
+                  <button
+                    key={q.address}
+                    type="button"
+                    onClick={() => setQuoteAddr(q.address)}
+                    className="mono"
+                    style={{
+                      padding: "8px 13px",
+                      borderRadius: "999px",
+                      border: active ? "1px solid var(--volt)" : "1px solid var(--border-strong)",
+                      background: active ? "var(--volt-dim)" : "rgba(5, 6, 7, 0.6)",
+                      color: active ? "var(--volt)" : "var(--text)",
+                      fontWeight: 700,
+                      fontSize: "12.5px",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      transition: "all var(--dur-fast) var(--ease-out)",
+                    }}
+                  >
+                    <span>{q.symbol}</span>
+                    <span
+                      style={{
+                        fontSize: "10px",
+                        fontWeight: 600,
+                        color: active ? "var(--volt-glow)" : "var(--text-dim)",
+                      }}
+                    >
+                      {kindBadgeLabel(q)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 4 Simple Reward Styles */}
+          <div style={{ display: "grid", gap: "8px" }}>
+            <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--text-secondary)" }}>Reward Style</span>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
+              {REWARD_STYLES.map((styleOpt) => {
+                const selected = activeStyle === styleOpt.id;
+                return (
+                  <button
+                    key={styleOpt.id}
+                    type="button"
+                    onClick={() => applyRewardStyle(styleOpt)}
+                    className={selected ? "glass-card-volt" : "glass-card-interactive"}
+                    style={{
+                      textAlign: "left",
+                      padding: "13px 15px",
+                      borderRadius: "13px",
+                      display: "grid",
+                      gap: "5px",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                      <span
+                        style={{
+                          fontWeight: 700,
+                          fontSize: "13.5px",
+                          color: selected ? "var(--volt)" : "var(--text)",
+                        }}
+                      >
+                        {styleOpt.name}
+                      </span>
+                      {styleOpt.badge && (
+                        <span className="pill-volt" style={{ padding: "2px 7px", fontSize: "10px" }}>
+                          {styleOpt.badge}
+                        </span>
+                      )}
+                    </div>
+                    <span style={{ fontSize: "12px", color: "var(--text-dim)", lineHeight: 1.4 }}>
+                      {styleOpt.summary}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Reward Stock Picker (visible when Stock Dividends active or holderPct > 0) */}
+          {needsVault && holderPct > 0 && (
+            <div style={{ display: "grid", gap: "8px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--volt)" }}>
+                  Reward Stock Paid to Holders
+                </span>
+                <span className="pill-stock mono" style={{ padding: "2px 8px", fontSize: "10.5px" }}>
+                  Pays {selectedReward.symbol}
+                </span>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "7px" }}>
+                {STOCK_REWARDS_99901.map((r) => {
+                  const active = r.address.toLowerCase() === rewardAddr.toLowerCase();
                   return (
                     <button
-                      key={q.address}
+                      key={r.address}
                       type="button"
-                      onClick={() => setQuoteAddr(q.address)}
+                      onClick={() => setRewardAddr(r.address)}
+                      className="mono"
                       style={{
-                        textAlign: "left",
-                        padding: "10px 12px",
-                        borderRadius: "11px",
-                        border: active ? "1px solid var(--volt)" : "1px solid var(--border)",
-                        background: active ? "var(--volt-dim)" : "rgba(5, 6, 7, 0.65)",
-                        display: "grid",
-                        gap: "4px",
+                        padding: "7px 12px",
+                        borderRadius: "999px",
+                        border: active ? "1px solid var(--volt)" : "1px solid var(--border-strong)",
+                        background: active ? "var(--volt-dim)" : "rgba(5, 6, 7, 0.6)",
+                        color: active ? "var(--volt)" : "var(--text)",
+                        fontWeight: 700,
+                        fontSize: "12px",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
                         transition: "all var(--dur-fast) var(--ease-out)",
                       }}
                     >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
-                        <span
-                          className="mono"
-                          style={{
-                            fontWeight: 700,
-                            fontSize: "13px",
-                            color: active ? "var(--volt)" : "var(--text)",
-                          }}
-                        >
-                          {q.symbol}
+                      <span>{r.symbol}</span>
+                      {r.kind === "stock" && (
+                        <span style={{ fontSize: "10px", color: active ? "var(--volt-glow)" : "var(--text-dim)" }}>
+                          ★
                         </span>
-                        <span
-                          className={q.kind === "stock" ? "pill-stock" : q.native ? "pill-volt" : "pill"}
-                          style={{ padding: "1px 6px", fontSize: "9.5px" }}
-                        >
-                          {kindBadgeLabel(q)}
-                        </span>
-                      </div>
-                      <span
-                        style={{
-                          fontSize: "11px",
-                          color: "var(--text-dim)",
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                        }}
-                      >
-                        {q.name}
-                      </span>
+                      )}
                     </button>
                   );
                 })}
               </div>
             </div>
-          </section>
+          )}
 
-          {/* STEP 2: Swap Tax & Anti-Sniper Buy Protection */}
-          <section className="glass-card" style={stepCardStyle}>
-            <div style={stepHeaderStyle}>
-              <span className="eyebrow">02 · SWAP TAX &amp; ANTI-SNIPER PROTECTION</span>
-              <span className="mono" style={{ fontSize: "11.5px", color: "var(--text-dim)" }}>
-                +0.40% protocol (50% $SENT burn)
+          {/* Collapsible Advanced Controls (Tax, Split, Anti-Sniper, Salt) */}
+          <div style={{ borderTop: "1px solid var(--border)", paddingTop: "12px", display: "grid", gap: "14px" }}>
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((prev) => !prev)}
+              aria-expanded={showAdvanced}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                width: "100%",
+                fontSize: "13px",
+                fontWeight: 600,
+                color: "var(--text-secondary)",
+              }}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <span>Customize Tax, Split &amp; Anti-Sniper</span>
+                {antiSniperMin > 0 && (
+                  <span
+                    className="pill mono"
+                    style={{
+                      padding: "2px 7px",
+                      fontSize: "10px",
+                      color: "var(--warn)",
+                      borderColor: "rgba(251, 191, 36, 0.38)",
+                    }}
+                  >
+                    Anti-Sniper {antiSniperMin}m
+                  </span>
+                )}
               </span>
-            </div>
+              <span style={{ color: "var(--text-dim)", fontSize: "12px" }}>{showAdvanced ? "▴" : "▾"}</span>
+            </button>
 
-            {/* Swap Tax Slider + Quick Preset Chips */}
-            <div style={{ display: "grid", gap: "10px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                <span style={{ fontSize: "13.5px", fontWeight: 600 }}>Creator Swap Tax</span>
-                <span className="kpi-value" style={{ fontSize: "20px", color: "var(--volt)" }}>
-                  {taxPct.toFixed(0)}%
-                </span>
-              </div>
-
-              <input
-                type="range"
-                min={0}
-                max={10}
-                step={1}
-                value={taxPct}
-                onChange={(e) => {
-                  const next = Number(e.target.value);
-                  setActivePreset(null);
-                  setTaxPct(next);
-                  if (next > 0 && splitSum === 0) {
-                    setCreatorPct(20);
-                    setBurnPct(30);
-                    setHolderPct(50);
-                  }
+            {showAdvanced && (
+              <div
+                style={{
+                  display: "grid",
+                  gap: "16px",
+                  padding: "16px",
+                  borderRadius: "13px",
+                  background: "rgba(5, 6, 7, 0.55)",
+                  border: "1px solid var(--border)",
                 }}
-                className="slider-volt"
-              />
-
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                {TAX_PRESET_CHIPS.map((pct) => {
-                  const active = taxPct === pct;
-                  return (
-                    <button
-                      key={pct}
-                      type="button"
-                      onClick={() => {
-                        setActivePreset(null);
-                        setTaxPct(pct);
-                        if (pct > 0 && splitSum === 0) {
-                          setCreatorPct(20);
-                          setBurnPct(30);
-                          setHolderPct(50);
-                        }
-                      }}
-                      className={active ? "pill-volt mono" : "btn-subtle mono"}
-                      style={{ padding: "5px 12px", fontSize: "12px" }}
-                    >
-                      {pct}%
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div style={{ height: "1px", background: "var(--border)" }} />
-
-            {/* Anti-Sniper Window Pills + Start Fee Slider */}
-            <div style={{ display: "grid", gap: "12px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-                <div>
-                  <div style={{ fontSize: "13.5px", fontWeight: 600 }}>Anti-Sniper Buy Protection</div>
-                  <div style={{ fontSize: "11.5px", color: "var(--text-dim)" }}>
-                    Linear decaying surcharge on buys only · Dev Buy is exempt
+              >
+                {/* Swap Tax */}
+                <div style={{ display: "grid", gap: "8px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span style={{ fontSize: "12.5px", fontWeight: 600 }}>Swap Tax</span>
+                    <span className="kpi-value" style={{ fontSize: "16px", color: "var(--volt)" }}>
+                      {taxPct}%
+                    </span>
                   </div>
-                </div>
-                <div style={{ display: "inline-flex", gap: "6px" }}>
-                  {ANTI_SNIPER_WINDOWS.map((w) => {
-                    const active = antiSniperMin === w.minutes;
-                    return (
+                  <input
+                    type="range"
+                    min={0}
+                    max={10}
+                    step={1}
+                    value={taxPct}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      setActiveStyle(null);
+                      setTaxPct(next);
+                      if (next > 0 && splitSum === 0) {
+                        setCreatorPct(20);
+                        setBurnPct(30);
+                        setHolderPct(50);
+                      }
+                    }}
+                    className="slider-volt"
+                  />
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                    {TAX_PRESET_CHIPS.map((pct) => (
                       <button
-                        key={w.minutes}
+                        key={pct}
                         type="button"
                         onClick={() => {
-                          setActivePreset(null);
-                          setAntiSniperMin(w.minutes);
-                          if (w.minutes > 0 && splitSum === 0) {
+                          setActiveStyle(null);
+                          setTaxPct(pct);
+                          if (pct > 0 && splitSum === 0) {
                             setCreatorPct(20);
                             setBurnPct(30);
                             setHolderPct(50);
                           }
                         }}
-                        className={active ? "pill-volt mono" : "btn-subtle mono"}
-                        style={{ padding: "6px 12px", fontSize: "12px" }}
+                        className={taxPct === pct ? "pill-volt mono" : "btn-subtle mono"}
+                        style={{ padding: "4px 10px", fontSize: "11.5px" }}
                       >
-                        {w.label}
+                        {pct}%
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
                 </div>
-              </div>
 
-              {antiSniperMin > 0 && (
-                <div
-                  style={{
-                    background: "rgba(5, 6, 7, 0.55)",
-                    border: "1px solid var(--volt-border)",
-                    borderRadius: "12px",
-                    padding: "14px",
-                    display: "grid",
-                    gap: "10px",
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: "12.5px", color: "var(--text-secondary)", fontWeight: 600 }}>
-                      Starting Sniper Surcharge (T+0)
-                    </span>
-                    <span className="kpi-value" style={{ fontSize: "16px", color: "var(--volt)" }}>
-                      {antiSniperStartPct}% → 0% over {antiSniperMin}m
+                {/* Split Sliders */}
+                {needsVault && (
+                  <div style={{ display: "grid", gap: "10px", borderTop: "1px solid var(--border)", paddingTop: "12px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                      <span style={{ fontSize: "12.5px", fontWeight: 600 }}>Fee Split</span>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                        <span
+                          className={splitSum === 100 ? "pill-up mono" : "pill mono"}
+                          style={
+                            splitSum !== 100
+                              ? {
+                                  borderColor: "rgba(251, 113, 133, 0.45)",
+                                  background: "var(--down-dim)",
+                                  color: "var(--down)",
+                                }
+                              : undefined
+                          }
+                        >
+                          {splitSum}% / 100%
+                        </span>
+                        {splitSum !== 100 && (
+                          <button
+                            type="button"
+                            onClick={handleAutoBalance}
+                            className="btn-subtle"
+                            style={{
+                              padding: "4px 9px",
+                              borderColor: "var(--volt-border)",
+                              color: "var(--volt)",
+                              fontSize: "11px",
+                            }}
+                          >
+                            Auto-Balance 100%
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <SplitSliderRow
+                      label="Creator Wallet"
+                      color="#34d399"
+                      value={creatorPct}
+                      onChange={(v) => {
+                        setActiveStyle(null);
+                        setCreatorPct(v);
+                      }}
+                    />
+                    <SplitSliderRow
+                      label="Buyback & Burn"
+                      color="#fbbf24"
+                      value={burnPct}
+                      onChange={(v) => {
+                        setActiveStyle(null);
+                        setBurnPct(v);
+                      }}
+                    />
+                    <SplitSliderRow
+                      label={`Stock Dividends (${selectedReward.symbol})`}
+                      color="#c6f600"
+                      value={holderPct}
+                      onChange={(v) => {
+                        setActiveStyle(null);
+                        setHolderPct(v);
+                      }}
+                    />
+                  </div>
+                )}
+
+                {/* Anti-Sniper Protection */}
+                <div style={{ display: "grid", gap: "10px", borderTop: "1px solid var(--border)", paddingTop: "12px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                    <div>
+                      <div style={{ fontSize: "12.5px", fontWeight: 600 }}>Anti-Sniper Buy Protection</div>
+                      <div style={{ fontSize: "11.5px", color: "var(--text-dim)" }}>
+                        Decaying early-buy fee · Dev Buy is exempt
+                      </div>
+                    </div>
+                    <div style={{ display: "inline-flex", gap: "5px" }}>
+                      {ANTI_SNIPER_WINDOWS.map((w) => (
+                        <button
+                          key={w.minutes}
+                          type="button"
+                          onClick={() => {
+                            setActiveStyle(null);
+                            setAntiSniperMin(w.minutes);
+                            if (w.minutes > 0 && splitSum === 0) {
+                              setCreatorPct(20);
+                              setBurnPct(30);
+                              setHolderPct(50);
+                            }
+                          }}
+                          className={antiSniperMin === w.minutes ? "pill-volt mono" : "btn-subtle mono"}
+                          style={{ padding: "5px 10px", fontSize: "11.5px" }}
+                        >
+                          {w.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {antiSniperMin > 0 && (
+                    <div style={{ display: "grid", gap: "6px" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px" }}>
+                        <span style={{ color: "var(--text-dim)" }}>Start Surcharge</span>
+                        <span className="mono" style={{ fontWeight: 700, color: "var(--volt)" }}>
+                          {antiSniperStartPct}% → 0% over {antiSniperMin}m
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={95}
+                        step={1}
+                        value={antiSniperStartPct}
+                        onChange={(e) => {
+                          setActiveStyle(null);
+                          setAntiSniperStartPct(Number(e.target.value));
+                        }}
+                        className="slider-volt"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Custom Salt Tag */}
+                <label style={{ ...labelStyle, borderTop: "1px solid var(--border)", paddingTop: "12px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span>Custom Salt Tag (optional)</span>
+                    <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
+                      {saltText.length}/32
                     </span>
                   </div>
                   <input
-                    type="range"
-                    min={10}
-                    max={95}
-                    step={1}
-                    value={antiSniperStartPct}
-                    onChange={(e) => {
-                      setActivePreset(null);
-                      setAntiSniperStartPct(Number(e.target.value));
-                    }}
-                    className="slider-volt"
+                    value={saltText}
+                    maxLength={32}
+                    onChange={(e) => setSaltText(e.target.value.slice(0, 32))}
+                    placeholder="SENT"
+                    className="input-luxury mono"
+                    style={{ fontSize: "13px" }}
                   />
-                  <div
-                    className="mono"
-                    style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", color: "var(--text-dim)" }}
-                  >
-                    <span>10% min</span>
-                    <span>Peak total buy fee: {Math.min(100, taxPct + antiSniperStartPct)}%</span>
-                    <span>95% max</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* STEP 3: Composable On-Chain SentVault Split */}
-          <section className="glass-card" style={stepCardStyle}>
-            <div style={stepHeaderStyle}>
-              <span className="eyebrow">03 · COMPOSABLE ON-CHAIN SENTVAULT SPLIT</span>
-              {needsVault ? (
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <span
-                    className={splitSum === 100 ? "pill-up mono" : "pill mono"}
-                    style={
-                      splitSum !== 100
-                        ? { borderColor: "rgba(251, 113, 133, 0.45)", background: "var(--down-dim)", color: "var(--down)" }
-                        : undefined
-                    }
-                  >
-                    TOTAL: {splitSum}%
-                  </span>
-                  {splitSum !== 100 && (
-                    <button
-                      type="button"
-                      onClick={handleAutoBalance}
-                      className="btn-subtle"
-                      style={{
-                        padding: "4px 10px",
-                        borderColor: "var(--volt-border)",
-                        color: "var(--volt)",
-                        fontSize: "11px",
-                      }}
-                    >
-                      Auto-Balance to 100%
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <span className="pill">VANILLA V4 POOL · NO VAULT</span>
-              )}
-            </div>
-
-            {needsVault ? (
-              <>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))", gap: "12px" }}>
-                  <label style={splitCardLabelStyle}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <span style={{ width: "8px", height: "8px", borderRadius: "999px", background: "#34d399" }} />
-                      <span style={{ color: "var(--text)", fontWeight: 600 }}>Creator Wallet (%)</span>
-                    </div>
-                    <span style={{ fontSize: "11px", color: "var(--text-dim)" }}>Unlocked from Block 1</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={creatorPct}
-                      onChange={(e) => {
-                        setActivePreset(null);
-                        setCreatorPct(clampPct(Number(e.target.value)));
-                      }}
-                      className="input-luxury mono num"
-                      style={{ fontSize: "16px", fontWeight: 700, color: "#34d399" }}
-                    />
-                  </label>
-
-                  <label style={splitCardLabelStyle}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <span style={{ width: "8px", height: "8px", borderRadius: "999px", background: "#fbbf24" }} />
-                      <span style={{ color: "var(--text)", fontWeight: 600 }}>Buyback &amp; Burn (%)</span>
-                    </div>
-                    <span style={{ fontSize: "11px", color: "var(--text-dim)" }}>Permanent burn to 0xdead</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={burnPct}
-                      onChange={(e) => {
-                        setActivePreset(null);
-                        setBurnPct(clampPct(Number(e.target.value)));
-                      }}
-                      className="input-luxury mono num"
-                      style={{ fontSize: "16px", fontWeight: 700, color: "#fbbf24" }}
-                    />
-                  </label>
-
-                  <label style={splitCardLabelStyle}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <span style={{ width: "8px", height: "8px", borderRadius: "999px", background: "#c6f600" }} />
-                      <span style={{ color: "var(--text)", fontWeight: 600 }}>Stock Dividends (%)</span>
-                    </div>
-                    <span style={{ fontSize: "11px", color: "var(--text-dim)" }}>100% On-Chain · 1h Stream</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={holderPct}
-                      onChange={(e) => {
-                        setActivePreset(null);
-                        setHolderPct(clampPct(Number(e.target.value)));
-                      }}
-                      className="input-luxury mono num"
-                      style={{ fontSize: "16px", fontWeight: 700, color: "var(--volt)" }}
-                    />
-                  </label>
-                </div>
-
-                {holderPct > 0 && (
-                  <div style={{ display: "grid", gap: "10px" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                      <span style={{ fontSize: "12px", color: "var(--volt)", fontWeight: 600 }}>
-                        On-Chain Dividend Payout Asset (Auto-Swapped on Elysium V4)
-                      </span>
-                      <span className="pill-stock">{selectedReward.symbol}</span>
-                    </div>
-
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                      {STOCK_REWARDS_99901.map((r) => {
-                        const active = r.address.toLowerCase() === rewardAddr.toLowerCase();
-                        return (
-                          <button
-                            key={r.address}
-                            type="button"
-                            onClick={() => {
-                              setActivePreset(null);
-                              setRewardAddr(r.address);
-                            }}
-                            style={{
-                              padding: "8px 13px",
-                              borderRadius: "10px",
-                              border: active ? "1px solid var(--volt)" : "1px solid var(--border-strong)",
-                              background: active ? "var(--volt-dim)" : "rgba(5, 6, 7, 0.65)",
-                              color: active ? "var(--volt)" : "var(--text)",
-                              fontWeight: 700,
-                              fontSize: "12.5px",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "6px",
-                              transition: "all var(--dur-fast) var(--ease-out)",
-                            }}
-                            className="mono"
-                          >
-                            <span>{r.symbol}</span>
-                            <span
-                              style={{
-                                fontSize: "10px",
-                                color: r.kind === "stock" ? "var(--volt-glow)" : "var(--text-dim)",
-                                fontWeight: 600,
-                              }}
-                            >
-                              {r.kind === "stock" ? "★ xStock" : kindBadgeLabel(r)}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div
-                style={{
-                  background: "rgba(5, 6, 7, 0.55)",
-                  border: "1px dashed var(--border-strong)",
-                  borderRadius: "12px",
-                  padding: "16px",
-                  fontSize: "13px",
-                  color: "var(--text-dim)",
-                  lineHeight: 1.55,
-                }}
-              >
-                <strong style={{ color: "var(--text)" }}>Pure Fair Launch Mode:</strong> Swap tax is set to{" "}
-                <span className="mono" style={{ color: "var(--volt)" }}>0%</span> and Anti-Sniper is disabled, so no{" "}
-                <span className="mono">SentVault</span> clone is deployed. Swaps pay only the immutable{" "}
-                <span className="mono">0.40%</span> SENT protocol fee. Raise swap tax above 0% to enable Creator, Burn,
-                and Stock Dividend splits.
+                </label>
               </div>
             )}
-          </section>
+          </div>
+        </section>
 
-          {/* STEP 4: Atomic Dev Buy & CREATE2 Salt */}
-          <section className="glass-card" style={stepCardStyle}>
-            <div style={stepHeaderStyle}>
-              <span className="eyebrow">04 · ATOMIC DEV BUY &amp; CREATE2 DEPLOYMENT</span>
-              <span className="pill-up" style={{ fontSize: "10px" }}>
-                EXEMPT FROM ANTI-SNIPER
-              </span>
-            </div>
+        {/* STEP 3: Optional Initial Buy & Launch */}
+        <section className="glass-card anim-up anim-delay-2" style={cardStyle}>
+          <div style={headerRowStyle}>
+            <span className="eyebrow">3 · INITIAL BUY &amp; LAUNCH</span>
+            <span className="pill-up" style={{ fontSize: "10.5px" }}>
+              EXEMPT FROM ANTI-SNIPER
+            </span>
+          </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px" }}>
-              <label style={labelStyle}>
-                <span>Initial Dev Buy ({selectedQuote.symbol})</span>
-                <input
-                  value={devBuy}
-                  onChange={(e) => setDevBuy(e.target.value)}
-                  placeholder="0.0"
-                  inputMode="decimal"
-                  className="input-luxury mono num"
-                />
-              </label>
-              <label style={labelStyle}>
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span>CREATE2 Salt Tag</span>
-                  <span className="mono" style={{ fontSize: "10.5px", color: "var(--text-dim)" }}>
-                    {saltText.length}/32
-                  </span>
-                </div>
-                <input
-                  value={saltText}
-                  maxLength={32}
-                  onChange={(e) => setSaltText(e.target.value.slice(0, 32))}
-                  placeholder="SENT"
-                  className="input-luxury mono"
-                />
-              </label>
-            </div>
-
-            {formError && (
-              <div
-                style={{
-                  color: "var(--down)",
-                  fontSize: "13px",
-                  padding: "11px 14px",
-                  background: "var(--down-dim)",
-                  border: "1px solid rgba(251, 113, 133, 0.32)",
-                  borderRadius: "10px",
-                }}
-              >
-                {formError}
-              </div>
-            )}
-
-            <div style={{ display: "grid", gap: "10px", paddingTop: "2px" }}>
-              {needsErc20Approve && appConfig.contracts.factory && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFormError(null);
-                    try {
-                      const raw = parseUnits(devBuy.trim(), selectedQuote.decimals);
-                      if (raw <= 0n) return;
-                      setIntent(
-                        buildApproveIntent({
-                          chainId: appConfig.chainId,
-                          token: selectedQuote.address,
-                          tokenSymbol: selectedQuote.symbol,
-                          spender: appConfig.contracts.factory!,
-                          amount: raw,
-                        }),
-                      );
-                    } catch {
-                      setFormError("Invalid Dev Buy amount.");
-                    }
-                  }}
-                  className="btn-ghost"
-                  style={{ width: "100%" }}
-                >
-                  1. Approve {selectedQuote.symbol} for Dev Buy
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleReview}
-                className="btn-volt"
-                style={{ width: "100%", padding: "15px 22px", fontSize: "15px" }}
-              >
-                Review Launch Transaction (0 HYPE Fee)
-              </button>
-            </div>
-          </section>
-        </div>
-
-        {/* RIGHT COLUMN: Sticky Live Preview Studio */}
-        <aside style={{ position: "sticky", top: "88px", display: "grid", gap: "16px" }}>
-          {/* 1. Live Luxury Token Card Preview */}
-          <div className="glass-card-volt" style={{ padding: "20px", display: "grid", gap: "14px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "7px" }}>
-                <span className="live-dot" />
-                <span className="eyebrow">LIVE TOKEN PREVIEW</span>
-              </div>
-              <span className="pill-up" style={{ fontSize: "10px" }}>
-                PERMANENT LP LOCK
-              </span>
-            </div>
-
-            <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-              <div
-                className="mono"
-                style={{
-                  width: "52px",
-                  height: "52px",
-                  borderRadius: "14px",
-                  background: "linear-gradient(135deg, rgba(198,246,0,0.22) 0%, rgba(16,20,24,0.95) 100%)",
-                  border: "1px solid var(--volt-border)",
-                  display: "grid",
-                  placeItems: "center",
-                  fontWeight: 800,
-                  fontSize: "15px",
-                  color: "var(--volt)",
-                  flexShrink: 0,
-                }}
-              >
-                {previewSymbol.slice(0, 3)}
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <div
-                  style={{
-                    fontSize: "20px",
-                    fontWeight: 800,
-                    letterSpacing: "-0.02em",
-                    color: "var(--text)",
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  ${previewSymbol}
-                </div>
-                <div
-                  style={{
-                    fontSize: "13px",
-                    color: "var(--text-dim)",
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {previewName}
-                </div>
-              </div>
-            </div>
+          <div style={{ display: "grid", gap: "10px" }}>
+            <label style={labelStyle}>
+              <span>Initial Dev Buy ({selectedQuote.symbol}, optional)</span>
+              <input
+                value={devBuy}
+                onChange={(e) => setDevBuy(e.target.value)}
+                placeholder="0"
+                inputMode="decimal"
+                className="input-luxury mono num"
+              />
+            </label>
 
             <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-              <span className="pill mono">{selectedQuote.symbol} PAIR</span>
-              <span className="pill-volt mono">{taxPct}% TAX</span>
-              {needsVault && holderPct > 0 && (
-                <span className="pill-stock mono">
-                  {holderPct}% {selectedReward.symbol}
-                </span>
-              )}
-              {antiSniperMin > 0 && (
-                <span className="pill mono" style={{ color: "var(--warn)", borderColor: "rgba(251, 191, 36, 0.38)" }}>
-                  SHIELD {antiSniperMin}M
-                </span>
-              )}
+              {devBuyChips.map((chip) => {
+                const active = devBuy.trim() === chip;
+                return (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => setDevBuy(chip)}
+                    className={active ? "pill-volt mono" : "btn-subtle mono"}
+                    style={{ padding: "5px 11px", fontSize: "11.5px" }}
+                  >
+                    {chip} {selectedQuote.symbol}
+                  </button>
+                );
+              })}
             </div>
+          </div>
 
+          {formError && (
             <div
               style={{
-                display: "grid",
-                gridTemplateColumns: "1fr 1fr",
-                gap: "8px",
-                paddingTop: "8px",
-                borderTop: "1px solid rgba(255, 255, 255, 0.08)",
-                fontSize: "11.5px",
+                color: "var(--down)",
+                fontSize: "13px",
+                padding: "11px 14px",
+                background: "var(--down-dim)",
+                border: "1px solid rgba(251, 113, 133, 0.32)",
+                borderRadius: "10px",
               }}
             >
-              <div>
-                <div style={{ color: "var(--text-dim)" }}>Total Supply</div>
-                <div className="mono" style={{ fontWeight: 700, color: "var(--text)" }}>
-                  1,000,000,000
-                </div>
+              {formError}
+            </div>
+          )}
+
+          <div style={{ display: "grid", gap: "10px" }}>
+            {needsErc20Approve && appConfig.contracts.factory && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFormError(null);
+                  try {
+                    const raw = parseUnits(devBuy.trim(), selectedQuote.decimals);
+                    if (raw <= 0n) return;
+                    setIntent(
+                      buildApproveIntent({
+                        chainId: appConfig.chainId,
+                        token: selectedQuote.address,
+                        tokenSymbol: selectedQuote.symbol,
+                        spender: appConfig.contracts.factory!,
+                        amount: raw,
+                      }),
+                    );
+                  } catch {
+                    setFormError("Invalid Initial Dev Buy amount.");
+                  }
+                }}
+                className="btn-ghost"
+                style={{ width: "100%" }}
+              >
+                1. Approve {selectedQuote.symbol} for Dev Buy
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleReview}
+              className="btn-volt"
+              style={{ width: "100%", padding: "15px 22px", fontSize: "15.5px" }}
+            >
+              Launch Token · Free (0 HYPE)
+            </button>
+          </div>
+        </section>
+      </div>
+
+      {/* RIGHT COLUMN: Sticky Clean Live Card Preview */}
+      <aside style={{ position: "sticky", top: "88px" }}>
+        <div
+          className="glass-card-volt card-beam anim-up anim-delay-2"
+          style={{ padding: "22px", display: "grid", gap: "18px" }}
+        >
+          {/* Preview Header */}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "7px" }}>
+              <span className="live-dot" />
+              <span className="eyebrow">LIVE PREVIEW</span>
+            </div>
+            <span className="pill-up" style={{ fontSize: "10px" }}>
+              0 HYPE FEE
+            </span>
+          </div>
+
+          {/* Token Avatar + Identity */}
+          <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
+            <div
+              style={{
+                width: "64px",
+                height: "64px",
+                borderRadius: "16px",
+                padding: "2px",
+                background:
+                  "linear-gradient(135deg, rgba(198, 246, 0, 0.95) 0%, rgba(52, 211, 153, 0.55) 60%, rgba(255, 255, 255, 0.16) 100%)",
+                boxShadow: "0 0 24px rgba(198, 246, 0, 0.22)",
+                flexShrink: 0,
+              }}
+            >
+              <div
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  borderRadius: "14px",
+                  overflow: "hidden",
+                  background: "radial-gradient(circle at 30% 25%, #1a232b 0%, #07090b 100%)",
+                  display: "grid",
+                  placeItems: "center",
+                }}
+              >
+                {resolvedImage ? (
+                  <img
+                    src={resolvedImage}
+                    alt={`${previewSymbol} avatar`}
+                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                  />
+                ) : (
+                  <span
+                    className="mono"
+                    style={{
+                      fontWeight: 800,
+                      fontSize: "19px",
+                      letterSpacing: "0.04em",
+                      color: "var(--volt-glow)",
+                    }}
+                  >
+                    {previewInitials}
+                  </span>
+                )}
               </div>
-              <div>
-                <div style={{ color: "var(--text-dim)" }}>Atomic Dev Buy</div>
-                <div className="mono" style={{ fontWeight: 700, color: "var(--volt)" }}>
-                  {devBuy.trim() || "0"} {selectedQuote.symbol}
-                </div>
+            </div>
+
+            <div style={{ minWidth: 0, display: "grid", gap: "3px" }}>
+              <div
+                style={{
+                  fontSize: "22px",
+                  fontWeight: 800,
+                  letterSpacing: "-0.025em",
+                  color: "var(--text)",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                ${previewSymbol}
+              </div>
+              <div
+                style={{
+                  fontSize: "13.5px",
+                  color: "var(--text-secondary)",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {previewName}
               </div>
             </div>
           </div>
 
-          {/* 2. Interactive SVG Vault Allocation Donut Chart */}
-          <div className="glass-card" style={{ padding: "18px", display: "grid", gap: "14px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span className="eyebrow">VAULT ALLOCATION DONUT</span>
-              <span
-                className="mono"
+          {/* Optional Description Snippet */}
+          {description.trim() && (
+            <p
+              style={{
+                fontSize: "12.5px",
+                color: "var(--text-dim)",
+                lineHeight: 1.5,
+                display: "-webkit-box",
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: "vertical",
+                overflow: "hidden",
+              }}
+            >
+              {description.trim()}
+            </p>
+          )}
+
+          {/* Key Badges */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "7px" }}>
+            <span className="pill mono">{selectedQuote.symbol} Pair</span>
+            {needsVault && holderPct > 0 && (
+              <span className="pill-stock mono">Pays {selectedReward.symbol}</span>
+            )}
+            <span className={taxPct > 0 ? "pill-volt mono" : "pill mono"}>
+              {taxPct}% Tax
+            </span>
+          </div>
+
+          {/* Simple Horizontal 3-Color Vault Split Bar */}
+          {needsVault ? (
+            <div style={{ display: "grid", gap: "9px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11.5px" }}>
+                <span style={{ color: "var(--text-dim)", fontWeight: 600 }}>Fee Split</span>
+                <span
+                  className="mono"
+                  style={{
+                    fontWeight: 700,
+                    color: splitSum === 100 ? "var(--up)" : "var(--down)",
+                  }}
+                >
+                  {splitSum === 100 ? "100%" : `${splitSum}% (must equal 100%)`}
+                </span>
+              </div>
+
+              <div
                 style={{
-                  fontSize: "11px",
-                  fontWeight: 700,
-                  color: !needsVault ? "var(--text-dim)" : splitSum === 100 ? "var(--up)" : "var(--down)",
+                  height: "10px",
+                  borderRadius: "999px",
+                  background: "rgba(255, 255, 255, 0.08)",
+                  overflow: "hidden",
+                  display: "flex",
                 }}
               >
-                {!needsVault ? "0% VANILLA" : splitSum === 100 ? "100% VALID" : `${splitSum}% ≠ 100%`}
-              </span>
-            </div>
+                {creatorBarW > 0 && (
+                  <div
+                    style={{
+                      width: `${creatorBarW}%`,
+                      background: "#34d399",
+                      transition: "width 240ms var(--ease-out)",
+                    }}
+                  />
+                )}
+                {burnBarW > 0 && (
+                  <div
+                    style={{
+                      width: `${burnBarW}%`,
+                      background: "#fbbf24",
+                      transition: "width 240ms var(--ease-out)",
+                    }}
+                  />
+                )}
+                {holderBarW > 0 && (
+                  <div
+                    style={{
+                      width: `${holderBarW}%`,
+                      background: "#c6f600",
+                      transition: "width 240ms var(--ease-out)",
+                    }}
+                  />
+                )}
+              </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "136px 1fr", gap: "14px", alignItems: "center" }}>
-              <svg viewBox="0 0 140 140" width="136" height="136" role="img" aria-label="Vault fee allocation donut chart">
-                <circle
-                  cx="70"
-                  cy="70"
-                  r={radius}
-                  fill="none"
-                  stroke="rgba(255, 255, 255, 0.08)"
-                  strokeWidth="14"
-                />
-                {needsVault && creatorLen > 0 && (
-                  <circle
-                    cx="70"
-                    cy="70"
-                    r={radius}
-                    fill="none"
-                    stroke="#34d399"
-                    strokeWidth={hoveredSlice === "creator" ? 17 : 14}
-                    strokeDasharray={`${creatorLen} ${circumference}`}
-                    strokeDashoffset={0}
-                    transform="rotate(-90 70 70)"
-                    style={{ transition: "stroke-width 150ms ease, stroke-dasharray 240ms ease", cursor: "pointer" }}
-                    onMouseEnter={() => setHoveredSlice("creator")}
-                    onMouseLeave={() => setHoveredSlice(null)}
-                  />
-                )}
-                {needsVault && burnLen > 0 && (
-                  <circle
-                    cx="70"
-                    cy="70"
-                    r={radius}
-                    fill="none"
-                    stroke="#fbbf24"
-                    strokeWidth={hoveredSlice === "burn" ? 17 : 14}
-                    strokeDasharray={`${burnLen} ${circumference}`}
-                    strokeDashoffset={-creatorLen}
-                    transform="rotate(-90 70 70)"
-                    style={{ transition: "stroke-width 150ms ease, stroke-dasharray 240ms ease", cursor: "pointer" }}
-                    onMouseEnter={() => setHoveredSlice("burn")}
-                    onMouseLeave={() => setHoveredSlice(null)}
-                  />
-                )}
-                {needsVault && holderLen > 0 && (
-                  <circle
-                    cx="70"
-                    cy="70"
-                    r={radius}
-                    fill="none"
-                    stroke="#c6f600"
-                    strokeWidth={hoveredSlice === "holder" ? 17 : 14}
-                    strokeDasharray={`${holderLen} ${circumference}`}
-                    strokeDashoffset={-(creatorLen + burnLen)}
-                    transform="rotate(-90 70 70)"
-                    style={{ transition: "stroke-width 150ms ease, stroke-dasharray 240ms ease", cursor: "pointer" }}
-                    onMouseEnter={() => setHoveredSlice("holder")}
-                    onMouseLeave={() => setHoveredSlice(null)}
-                  />
-                )}
-                <text
-                  x="70"
-                  y="66"
-                  textAnchor="middle"
-                  fill={!needsVault ? "#8b96a6" : splitSum === 100 ? "#f5f7fa" : "#fb7185"}
-                  fontSize="20"
-                  fontWeight="800"
-                  fontFamily="var(--font-mono)"
-                >
-                  {!needsVault ? "0%" : `${splitSum}%`}
-                </text>
-                <text
-                  x="70"
-                  y="84"
-                  textAnchor="middle"
-                  fill="#8b96a6"
-                  fontSize="9.5"
-                  fontWeight="700"
-                  fontFamily="var(--font-mono)"
-                >
-                  {hoveredSlice === "creator"
-                    ? "CREATOR"
-                    : hoveredSlice === "burn"
-                      ? "BURN 0XDEAD"
-                      : hoveredSlice === "holder"
-                        ? selectedReward.symbol.toUpperCase()
-                        : needsVault
-                          ? "VAULT SPLIT"
-                          : "NO VAULT"}
-                </text>
-              </svg>
-
-              <div style={{ display: "grid", gap: "8px", fontSize: "12px" }}>
-                <div
-                  onMouseEnter={() => setHoveredSlice("creator")}
-                  onMouseLeave={() => setHoveredSlice(null)}
-                  style={donutLegendRow(hoveredSlice === "creator")}
-                >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--text-secondary)" }}>
-                    <span style={{ width: "8px", height: "8px", borderRadius: "999px", background: "#34d399" }} />
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                  gap: "8px",
+                  fontSize: "11.5px",
+                }}
+              >
+                <div style={{ display: "grid", gap: "2px" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--text-dim)" }}>
+                    <span style={{ width: "7px", height: "7px", borderRadius: "999px", background: "#34d399" }} />
                     Creator
                   </span>
                   <span className="mono num" style={{ fontWeight: 700, color: "#34d399" }}>
-                    {needsVault ? creatorPct : 0}%
+                    {creatorPct}%
                   </span>
                 </div>
-
-                <div
-                  onMouseEnter={() => setHoveredSlice("burn")}
-                  onMouseLeave={() => setHoveredSlice(null)}
-                  style={donutLegendRow(hoveredSlice === "burn")}
-                >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--text-secondary)" }}>
-                    <span style={{ width: "8px", height: "8px", borderRadius: "999px", background: "#fbbf24" }} />
-                    Buyback+Burn
+                <div style={{ display: "grid", gap: "2px" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--text-dim)" }}>
+                    <span style={{ width: "7px", height: "7px", borderRadius: "999px", background: "#fbbf24" }} />
+                    Burn
                   </span>
                   <span className="mono num" style={{ fontWeight: 700, color: "#fbbf24" }}>
-                    {needsVault ? burnPct : 0}%
+                    {burnPct}%
                   </span>
                 </div>
-
-                <div
-                  onMouseEnter={() => setHoveredSlice("holder")}
-                  onMouseLeave={() => setHoveredSlice(null)}
-                  style={donutLegendRow(hoveredSlice === "holder")}
-                >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--text-secondary)" }}>
-                    <span style={{ width: "8px", height: "8px", borderRadius: "999px", background: "#c6f600" }} />
-                    {selectedReward.symbol} Divs
+                <div style={{ display: "grid", gap: "2px" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--text-dim)" }}>
+                    <span style={{ width: "7px", height: "7px", borderRadius: "999px", background: "#c6f600" }} />
+                    Dividends
                   </span>
                   <span className="mono num" style={{ fontWeight: 700, color: "var(--volt)" }}>
-                    {needsVault ? holderPct : 0}%
+                    {holderPct}%
                   </span>
                 </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div
+              style={{
+                padding: "10px 12px",
+                borderRadius: "10px",
+                background: "rgba(255, 255, 255, 0.03)",
+                border: "1px solid var(--border)",
+                fontSize: "12px",
+                color: "var(--text-dim)",
+              }}
+            >
+              Pure Fair Launch · 0% swap tax on a standard Uniswap V4 pool.
+            </div>
+          )}
 
-          {/* 3. Live SVG Anti-Sniper Buy-Tax Decay Curve Graph */}
-          <div className="glass-card" style={{ padding: "18px", display: "grid", gap: "10px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span className="eyebrow">BUY-TAX DECAY CURVE</span>
-              <span className="mono" style={{ fontSize: "11px", color: antiSniperMin > 0 ? "var(--volt)" : "var(--text-dim)" }}>
-                {antiSniperMin > 0 ? `${peakFeePct}% → ${steadyFeePct}% (${antiSniperMin}m)` : `FLAT ${steadyFeePct}%`}
+          {/* Anti-Sniper Badge (only shown if enabled) */}
+          {antiSniperMin > 0 && (
+            <div
+              className="mono"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                padding: "8px 12px",
+                borderRadius: "10px",
+                background: "var(--warn-dim)",
+                border: "1px solid rgba(251, 191, 36, 0.36)",
+                color: "var(--warn)",
+                fontSize: "12px",
+                fontWeight: 700,
+              }}
+            >
+              <span>Anti-Sniper: {antiSniperStartPct}% → 0% over {antiSniperMin}m</span>
+            </div>
+          )}
+
+          {/* Optional Initial Dev Buy summary */}
+          {hasDevBuy && (
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                fontSize: "12px",
+                padding: "9px 12px",
+                borderRadius: "10px",
+                background: "rgba(198, 246, 0, 0.06)",
+                border: "1px solid var(--volt-border)",
+              }}
+            >
+              <span style={{ color: "var(--text-secondary)" }}>Initial Dev Buy</span>
+              <span className="mono num" style={{ fontWeight: 700, color: "var(--volt)" }}>
+                {devBuy.trim()} {selectedQuote.symbol}
               </span>
             </div>
+          )}
 
-            <svg
-              viewBox={`0 0 ${curveW} ${curveH}`}
-              width="100%"
-              role="img"
-              aria-label="Anti-sniper buy tax linear decay curve"
-              style={{ display: "block" }}
-            >
-              <defs>
-                <linearGradient id="decayFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#c6f600" stopOpacity="0.28" />
-                  <stop offset="100%" stopColor="#c6f600" stopOpacity="0.02" />
-                </linearGradient>
-              </defs>
-
-              {[0, 25, 50, 75, 100].map((tick) => {
-                const y = yForPct(tick);
-                return (
-                  <g key={tick}>
-                    <line
-                      x1={padL}
-                      x2={padL + plotW}
-                      y1={y}
-                      y2={y}
-                      stroke="rgba(255,255,255,0.07)"
-                      strokeDasharray={tick === 0 ? undefined : "2 3"}
-                    />
-                    <text
-                      x={padL - 6}
-                      y={y + 3}
-                      textAnchor="end"
-                      fill="#8b96a6"
-                      fontSize="9"
-                      fontFamily="var(--font-mono)"
-                    >
-                      {tick}%
-                    </text>
-                  </g>
-                );
-              })}
-
-              <path d={areaPath} fill="url(#decayFill)" />
-              <path d={curvePath} fill="none" stroke="#c6f600" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
-
-              {/* Peak point */}
-              <circle cx={padL} cy={startY} r="3.5" fill="#c6f600" stroke="#050607" strokeWidth="1.5" />
-              {/* Steady point */}
-              {antiSniperMin > 0 && (
-                <circle cx={decayEndX} cy={endY} r="3.5" fill="#34d399" stroke="#050607" strokeWidth="1.5" />
-              )}
-
-              {/* X-axis ticks */}
-              <text x={padL} y={curveH - 6} textAnchor="start" fill="#8b96a6" fontSize="9.5" fontFamily="var(--font-mono)">
-                T+0
-              </text>
-              <text
-                x={antiSniperMin > 0 ? padL + (decayEndX - padL) / 2 : padL + plotW / 2}
-                y={curveH - 6}
-                textAnchor="middle"
-                fill="#8b96a6"
-                fontSize="9.5"
-                fontFamily="var(--font-mono)"
-              >
-                {antiSniperMin > 0 ? `T+${antiSniperMin / 2}m` : "Steady"}
-              </text>
-              <text
-                x={antiSniperMin > 0 ? decayEndX : padL + plotW}
-                y={curveH - 6}
-                textAnchor={antiSniperMin > 0 ? "middle" : "end"}
-                fill={antiSniperMin > 0 ? "#34d399" : "#8b96a6"}
-                fontSize="9.5"
-                fontFamily="var(--font-mono)"
-              >
-                {antiSniperMin > 0 ? `T+${antiSniperMin}m` : "∞"}
-              </text>
-              {antiSniperMin > 0 && (
-                <text x={padL + plotW} y={curveH - 6} textAnchor="end" fill="#8b96a6" fontSize="9.5" fontFamily="var(--font-mono)">
-                  ∞
-                </text>
-              )}
-            </svg>
+          {/* Compact Trust Footer */}
+          <div
+            className="mono"
+            style={{
+              paddingTop: "12px",
+              borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+              fontSize: "11px",
+              color: "var(--text-dim)",
+              textAlign: "center",
+              lineHeight: 1.5,
+            }}
+          >
+            1B Fixed Supply · Permanent V4 LP · Unlocked Creator Fees
           </div>
-
-          {/* 4. On-Chain Security Guarantees Matrix */}
-          <div className="glass-card" style={{ padding: "18px", display: "grid", gap: "10px" }}>
-            <span className="eyebrow">ON-CHAIN SECURITY GUARANTEES</span>
-            <div style={{ display: "grid", gap: "8px" }}>
-              {SECURITY_GUARANTEES.map((item) => (
-                <div
-                  key={item.label}
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "10px",
-                    fontSize: "12px",
-                    paddingBottom: "7px",
-                    borderBottom: "1px solid rgba(255, 255, 255, 0.05)",
-                  }}
-                >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: "7px", color: "var(--text)", fontWeight: 600 }}>
-                    <span style={{ color: "var(--up)", fontWeight: 800 }}>✓</span>
-                    {item.label}
-                  </span>
-                  <span className="mono" style={{ fontSize: "10.5px", color: "var(--text-dim)", textAlign: "right" }}>
-                    {item.detail}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </aside>
-      </div>
+        </div>
+      </aside>
 
       <ReviewCalldataModal intent={intent} onClose={() => setIntent(null)} />
     </div>
   );
 }
 
-const stepCardStyle = {
+function SplitSliderRow({
+  label,
+  color,
+  value,
+  onChange,
+}: {
+  readonly label: string;
+  readonly color: string;
+  readonly value: number;
+  readonly onChange: (next: number) => void;
+}): JSX.Element {
+  return (
+    <div style={{ display: "grid", gap: "5px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px" }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--text-secondary)" }}>
+          <span style={{ width: "7px", height: "7px", borderRadius: "999px", background: color }} />
+          {label}
+        </span>
+        <span className="mono num" style={{ fontWeight: 700, color }}>
+          {value}%
+        </span>
+      </div>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={5}
+        value={value}
+        onChange={(e) => onChange(clampPct(Number(e.target.value)))}
+        className="slider-volt"
+      />
+    </div>
+  );
+}
+
+const cardStyle = {
   padding: "22px",
   display: "grid",
   gap: "16px",
 } as const;
 
-const stepHeaderStyle = {
+const headerRowStyle = {
   display: "flex",
   justifyContent: "space-between",
   alignItems: "center",
@@ -1270,30 +1575,7 @@ const stepHeaderStyle = {
 const labelStyle = {
   display: "grid",
   gap: "6px",
-  fontSize: "12px",
-  color: "var(--text-dim)",
+  fontSize: "12.5px",
+  color: "var(--text-secondary)",
   fontWeight: 500,
 } as const;
-
-const splitCardLabelStyle = {
-  display: "grid",
-  gap: "6px",
-  fontSize: "12px",
-  background: "rgba(5, 6, 7, 0.52)",
-  border: "1px solid var(--border)",
-  borderRadius: "12px",
-  padding: "12px",
-} as const;
-
-function donutLegendRow(highlighted: boolean) {
-  return {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    padding: "6px 8px",
-    borderRadius: "8px",
-    background: highlighted ? "rgba(255, 255, 255, 0.05)" : "transparent",
-    transition: "background 140ms ease",
-    cursor: "default",
-  } as const;
-}
