@@ -304,21 +304,28 @@ export function Chart({
             onPointerUp={onPointerUp}
           >
             {/* Horizontal guides at the axis ticks, so the eye can carry a level
-                across without a crosshair. */}
-            {scale.ticks.map((tick, idx) => (
-              <g key={`${idx}-${tick.value.toString()}`}>
-                <line
-                  className={styles.grid}
-                  x1={PAD_L}
-                  x2={VIEW_W - PAD_R}
-                  y1={tick.y}
-                  y2={tick.y}
-                />
-                <text className={styles.axisLabel} x={VIEW_W - PAD_R + 6} y={tick.y + 3}>
-                  {tick.label}
-                </text>
-              </g>
-            ))}
+                across without a crosshair. Suppress tick text when within 16px
+                of the live price tag so labels never collide on 1–2 bar charts. */}
+            {scale.ticks.map((tick, idx) => {
+              const lastY = last !== undefined ? scale.y(BigInt(last.c)) : null;
+              const collidesWithLast = lastY !== null && Math.abs(tick.y - lastY) < 16;
+              return (
+                <g key={`${idx}-${tick.value.toString()}`}>
+                  <line
+                    className={styles.grid}
+                    x1={PAD_L}
+                    x2={VIEW_W - PAD_R}
+                    y1={tick.y}
+                    y2={tick.y}
+                  />
+                  {!collidesWithLast && (
+                    <text className={styles.axisLabel} x={VIEW_W - PAD_R + 6} y={tick.y + 3}>
+                      {tick.label}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
 
             {/* Volume, in the band below the price. Same x positions as the
                 candles, so a bar and its volume always line up. */}

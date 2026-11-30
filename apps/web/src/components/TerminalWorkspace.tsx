@@ -1558,8 +1558,8 @@ function SupplyDistributionPanel({
               <span className="kpi-value" style={{ fontSize: "20px", color: "var(--text)" }}>
                 1.00B
               </span>
-              <span className="mono" style={{ fontSize: "10.5px", color: "var(--volt)", fontWeight: 700 }}>
-                {(poolPct + burnedPct).toFixed(1)}% LOCKED/DEAD
+              <span className="mono" style={{ fontSize: "9.5px", color: "var(--volt)", fontWeight: 700, letterSpacing: "0.02em" }}>
+                {(poolPct + burnedPct).toFixed(1)}% LOCKED
               </span>
             </div>
           </div>

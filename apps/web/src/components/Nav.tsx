@@ -7,6 +7,7 @@ import { RELAY_BRIDGE_URL } from "@sent/config";
 import { useWallet, CHAIN_ID } from "../lib/wallet.ts";
 import { truncateAddress } from "../lib/format.ts";
 import { Logo } from "./Logo.tsx";
+import { GitHubIcon, SENT_GITHUB_URL, SENT_X_URL, XIcon } from "./SocialIcons.tsx";
 import styles from "./Nav.module.css";
 import type { JSX } from "react";
 
@@ -15,6 +16,7 @@ const LINKS = [
   { href: "/create", label: "Launch" },
   { href: "/portfolio", label: "Portfolio" },
   { href: "/flywheel", label: "$SENT Flywheel" },
+  { href: "/changelog", label: "Roadmap" },
 ] as const;
 
 export function Nav(): JSX.Element {
@@ -72,6 +74,29 @@ export function Nav(): JSX.Element {
         </ul>
 
         <div className={styles.actions}>
+          <div className={styles.socialGroup}>
+            <a
+              href={SENT_X_URL}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="SENT on X (@sentmarkets)"
+              title="Follow @sentmarkets on X"
+              className={styles.socialBtn}
+            >
+              <XIcon size={13.5} />
+            </a>
+            <a
+              href={SENT_GITHUB_URL}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="SENT on GitHub"
+              title="View Sent-lab/Sent on GitHub"
+              className={styles.socialBtn}
+            >
+              <GitHubIcon size={15} />
+            </a>
+          </div>
+
           <Link href="/create" className={`${styles.launchShortcut} hide-mobile`}>
             + Launch Free
           </Link>
@@ -153,6 +178,28 @@ export function Nav(): JSX.Element {
                 onClick={() => setMenuOpen(false)}
               >
                 Bridge HYPE to Elysium ↗
+              </a>
+            </li>
+            <li className={styles.mobileSocialRow}>
+              <a
+                href={SENT_X_URL}
+                target="_blank"
+                rel="noreferrer"
+                className={styles.mobileSocialBtn}
+                onClick={() => setMenuOpen(false)}
+              >
+                <XIcon size={14} />
+                <span>@sentmarkets</span>
+              </a>
+              <a
+                href={SENT_GITHUB_URL}
+                target="_blank"
+                rel="noreferrer"
+                className={styles.mobileSocialBtn}
+                onClick={() => setMenuOpen(false)}
+              >
+                <GitHubIcon size={15} />
+                <span>GitHub</span>
               </a>
             </li>
           </ul>

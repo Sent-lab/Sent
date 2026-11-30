@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ELYSIUM_MAINNET_CHAIN_ID, RELAY_BRIDGE_URL, SENT_DEPLOYMENTS, UNISWAP_V4_99901 } from "@sent/config";
 import { truncateAddress } from "../lib/format.ts";
 import { Logo } from "./Logo.tsx";
+import { GitHubIcon, SENT_GITHUB_URL, SENT_X_URL, XIcon } from "./SocialIcons.tsx";
 import type { JSX } from "react";
 
 const DEPLOYMENT = SENT_DEPLOYMENTS[ELYSIUM_MAINNET_CHAIN_ID]!;
@@ -48,6 +49,28 @@ export function Footer(): JSX.Element {
               Zero-fee Uniswap V4 direct-to-pool launchpad with permanently locked liquidity, 100% on-chain streaming
               Stock Dividends, and the 50/30/20 $SENT Buyback &amp; Burn flywheel.
             </p>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", paddingTop: "4px" }}>
+              <a
+                href={SENT_X_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-subtle mono"
+                style={{ padding: "6px 12px", fontSize: "11.5px", gap: "7px", borderRadius: "999px" }}
+              >
+                <XIcon size={12.5} />
+                <span>@sentmarkets ↗</span>
+              </a>
+              <a
+                href={SENT_GITHUB_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-subtle mono"
+                style={{ padding: "6px 12px", fontSize: "11.5px", gap: "7px", borderRadius: "999px" }}
+              >
+                <GitHubIcon size={13.5} />
+                <span>GitHub ↗</span>
+              </a>
+            </div>
           </div>
 
           <div style={{ display: "flex", gap: "36px", flexWrap: "wrap" }}>
@@ -55,7 +78,9 @@ export function Footer(): JSX.Element {
               <div className="eyebrow" style={{ fontSize: "10px" }}>PROTOCOL</div>
               <Link href="/explore" style={{ color: "var(--text-secondary)" }}>Explore Markets</Link>
               <Link href="/create" style={{ color: "var(--text-secondary)" }}>Launch Studio</Link>
+              <Link href="/portfolio" style={{ color: "var(--text-secondary)" }}>Portfolio</Link>
               <Link href="/flywheel" style={{ color: "var(--text-secondary)" }}>$SENT Flywheel</Link>
+              <Link href="/changelog" style={{ color: "var(--text-secondary)" }}>Changelog &amp; Roadmap</Link>
               <a href={RELAY_BRIDGE_URL} target="_blank" rel="noreferrer" style={{ color: "var(--text-secondary)" }}>
                 Bridge HYPE ↗
               </a>
