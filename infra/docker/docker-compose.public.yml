@@ -153,6 +153,8 @@ services:
         NEXT_PUBLIC_HOOK_ADDRESS: ${HOOK_ADDRESS:-0x2709627671f0E3E791e1296738b54f7e06046acc}
         NEXT_PUBLIC_ROUTER_ADDRESS: ${ROUTER_ADDRESS:-0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D}
         NEXT_PUBLIC_PROTOCOL_FEE_VAULT_ADDRESS: ${PROTOCOL_FEE_VAULT_ADDRESS:-0x0B2cDEE782bBea1e812c50a23567C430F9067246}
+    environment:
+      INTERNAL_API_URL: http://api:8080
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]

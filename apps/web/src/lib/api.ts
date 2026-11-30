@@ -14,9 +14,14 @@ import {
 } from "@sent/config";
 
 function resolveApiUrl(): string {
-  if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
   const loc = (globalThis as { location?: { hostname: string; origin: string } }).location;
-  if (loc && loc.hostname !== "localhost") return `${loc.origin}/api`;
+  if (!loc) {
+    if (process.env.INTERNAL_API_URL) return process.env.INTERNAL_API_URL;
+    if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
+    return "http://localhost:8080";
+  }
+  if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
+  if (loc.hostname !== "localhost" && loc.hostname !== "127.0.0.1") return `${loc.origin}/api`;
   return "http://localhost:8080";
 }
 
@@ -206,7 +211,8 @@ export async function getSwaps(id: string, limit = 50): Promise<SwapView[]> {
 }
 
 export interface CandleView {
-  readonly bucket: number;
+  readonly time?: number;
+  readonly bucket?: number;
   readonly open: string;
   readonly high: string;
   readonly low: string;

@@ -7,7 +7,7 @@
  * a single byte.
  */
 
-import { encodeFunctionData, erc20Abi, type Hex } from "viem";
+import { encodeFunctionData, erc20Abi, formatUnits, type Hex } from "viem";
 import {
   protocolFeeVaultAbi,
   sentFactoryAbi,
@@ -15,7 +15,17 @@ import {
   sentRouterAbi,
   sentVaultAbi,
 } from "@sent/contracts";
-import { NATIVE_HYPE_ADDRESS } from "@sent/config";
+import { findCuratedAsset, NATIVE_HYPE_ADDRESS } from "@sent/config";
+
+function formatHuman(amount: bigint, decimals: number): string {
+  const num = Number(formatUnits(amount, decimals));
+  if (!Number.isFinite(num)) return formatUnits(amount, decimals);
+  if (num === 0) return "0";
+  if (num >= 1_000) return num.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  if (num >= 1) return num.toLocaleString("en-US", { maximumFractionDigits: 4 });
+  if (num >= 0.0001) return num.toLocaleString("en-US", { maximumFractionDigits: 6 });
+  return "<0.0001";
+}
 
 export type IntentKind =
   | "LAUNCH"
@@ -133,9 +143,10 @@ export function buildLaunchIntent(input: LaunchIntentInput): TransactionIntent {
   ];
 
   if (input.devBuyQuoteAmount > 0n) {
+    const qDecimals = findCuratedAsset(input.quote)?.decimals ?? 18;
     rows.push({
       label: "Atomic Dev Buy",
-      value: `${input.devBuyQuoteAmount.toString()} raw ${input.quoteSymbol} (0.40% protocol fee only)`,
+      value: `${formatHuman(input.devBuyQuoteAmount, qDecimals)} ${input.quoteSymbol} (0.40% protocol fee only)`,
       emphasis: "accent",
     });
   }
@@ -173,7 +184,10 @@ export interface SwapIntentInput {
 
 export function buildSwapIntent(input: SwapIntentInput): TransactionIntent {
   const tokenIn = input.zeroForOne ? input.poolKey.currency0 : input.poolKey.currency1;
+  const tokenOut = input.zeroForOne ? input.poolKey.currency1 : input.poolKey.currency0;
   const isNativeIn = tokenIn.toLowerCase() === NATIVE_HYPE_ADDRESS;
+  const inDecimals = findCuratedAsset(tokenIn)?.decimals ?? 18;
+  const outDecimals = findCuratedAsset(tokenOut)?.decimals ?? 18;
 
   const data = encodeFunctionData({
     abi: sentRouterAbi,
@@ -194,8 +208,8 @@ export function buildSwapIntent(input: SwapIntentInput): TransactionIntent {
       kind,
       summary: `${input.isBuy ? "Buy" : "Sell"} ${input.isBuy ? input.outputSymbol : input.inputSymbol}`,
       rows: [
-        { label: "Pay", value: `${input.amountIn.toString()} raw ${input.inputSymbol}` },
-        { label: "Min Receive", value: `${input.minAmountOut.toString()} raw ${input.outputSymbol}`, emphasis: "accent" },
+        { label: "Pay", value: `${formatHuman(input.amountIn, inDecimals)} ${input.inputSymbol}` },
+        { label: "Min Receive", value: `${formatHuman(input.minAmountOut, outDecimals)} ${input.outputSymbol}`, emphasis: "accent" },
         { label: "Swap Fee", value: input.feeLabel },
       ],
       minimumReceived: input.minAmountOut,
@@ -216,6 +230,7 @@ export function buildApproveIntent(input: {
     args: [input.spender, input.amount],
   });
 
+  const tokenDecimals = findCuratedAsset(input.token)?.decimals ?? 18;
   return {
     kind: "APPROVE",
     tx: { chainId: input.chainId, to: input.token, data, value: 0n },
@@ -225,7 +240,7 @@ export function buildApproveIntent(input: {
       rows: [
         { label: "Token", value: input.tokenSymbol },
         { label: "Spender", value: input.spender },
-        { label: "Allowance", value: input.amount.toString() },
+        { label: "Allowance", value: `${formatHuman(input.amount, tokenDecimals)} ${input.tokenSymbol}` },
       ],
     },
   };

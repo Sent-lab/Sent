@@ -300,6 +300,7 @@ export class Indexer {
         };
         const meta = this.marketMeta.get(a.poolId.toLowerCase()) ?? { quoteDecimals: 18, tokenIs0: false };
         const price = tickToPriceQuotePerToken(Number(a.tickAfter), meta.quoteDecimals, meta.tokenIs0);
+        const priceWad = priceToWad(price);
         await insertSwap(tx, {
           blockNumber,
           logIndex,
@@ -312,17 +313,28 @@ export class Indexer {
           protocolFee: a.protocolFee,
           vaultFee: a.vaultFee,
           tickAfter: Number(a.tickAfter),
-          priceWad: priceToWad(price),
+          priceWad,
           timestamp: ts,
         });
         await publish(tx, {
           type: "trade",
           market: a.poolId,
           side: a.isBuy ? "BUY" : "SELL",
-          quoteAmount: a.quoteAmount,
-          tokenAmount: a.tokenAmount,
+          txHash,
+          trader: a.sender,
+          notional: a.quoteAmount.toString(),
+          tokens: a.tokenAmount.toString(),
+          platformFee: a.protocolFee.toString(),
+          creatorFee: a.vaultFee.toString(),
+          coreFee: (a.protocolFee + a.vaultFee).toString(),
+          stockback: "0",
+          priceAfter: priceWad.toString(),
+          distributedAfter: "0",
+          quoteAmount: a.quoteAmount.toString(),
+          tokenAmount: a.tokenAmount.toString(),
           tickAfter: Number(a.tickAfter),
-          blockNumber,
+          blockNumber: blockNumber.toString(),
+          timestamp: ts,
         });
         return a.poolId.toLowerCase();
       }
