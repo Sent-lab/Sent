@@ -7,8 +7,8 @@ Live web view: [sentmarkets.xyz/changelog](https://sentmarkets.xyz/changelog#roa
 
 ## Next — Up now
 
-- **Native In-App Bridge & Instant Quote Swap**  
-  Bridge `HYPE` or `USDC` directly into Elysium (`99901`) and swap between `HYPE`, `KNTQ`, `USDC`, and tokenized stocks natively inside `sentmarkets.xyz` — no bouncing out to external bridge tabs.
+- **Native In-App Bridge & All-Asset Swap**  
+  Bridge cross-chain directly into Elysium (`99901`) via Relay and swap seamlessly across `HYPE`, `KNTQ`, `USDC`, `wNVDAx`, `wSPYx`, `EQTSLA`, `wQQQx`, and `EQSPCX` natively inside `sentmarkets.xyz` — no bouncing out to external bridge or DEX tabs.
 - **24/7 Autonomous Keeper & One-Click Vault Flush**  
   Automated MEV-chunked vault execution for Buyback & Burn and 1-hour streaming Stock Dividends, paired with a permissionless `Flush Vault` control directly on every token terminal.
 - **Multi-Quote 2-Hop Buyback Routing**  

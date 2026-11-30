@@ -31,9 +31,9 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
     highlight: true,
     items: [
       {
-        title: "Native In-App Bridge & Instant Quote Swap",
+        title: "Native In-App Bridge & All-Asset Swap",
         description:
-          "Bridge HYPE or USDC directly into Elysium (99901) and swap between HYPE, KNTQ, USDC, and tokenized stocks natively inside sentmarkets.xyz — no leaving the app to external bridges.",
+          "Bridge cross-chain directly into Elysium (99901) via Relay and swap seamlessly across HYPE, KNTQ, USDC, wNVDAx, wSPYx, EQTSLA, wQQQx, and EQSPCX natively inside sentmarkets.xyz — zero external bridge or DEX tabs.",
       },
       {
         title: "24/7 Autonomous Keeper & One-Click Vault Flush",
