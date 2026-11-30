@@ -23,19 +23,29 @@ const jetbrains = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://sentmarkets.xyz"),
   title: {
-    default: "SENT — Elysium Launchpad",
+    default: "SENT — Elysium V4 Launchpad",
     template: "%s · SENT",
   },
   description:
-    "Launch tokens in HYPE on Kinetiq Elysium with permanently locked liquidity, customizable swap tax, on-chain Stock Dividends (wNVDAx, wSPYx, EQTSLA), and the 50/30/20 $SENT burn flywheel.",
+    "Zero-fee Uniswap V4 direct-to-pool launchpad on Kinetiq Elysium (99901) with permanently locked LP, customizable swap tax, on-chain tokenized stock dividends (wNVDAx, wSPYx, EQTSLA), and the 50/30/20 $SENT burn flywheel.",
   applicationName: "SENT",
   openGraph: {
-    title: "SENT — Elysium Launchpad",
+    title: "SENT — Elysium V4 Launchpad",
     description:
-      "Launch memes in HYPE. Reward holders in real Stocks on Kinetiq Elysium.",
+      "Zero-fee Uniswap V4 launchpad on Kinetiq Elysium. Permanently locked LP, Buyback & Burn, and on-chain tokenized stock dividends.",
+    url: "https://sentmarkets.xyz",
     siteName: "SENT",
     type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    site: "@sentmarkets",
+    creator: "@sentmarkets",
+    title: "SENT — Elysium V4 Launchpad",
+    description:
+      "Zero-fee Uniswap V4 launchpad on Kinetiq Elysium. Permanently locked LP, Buyback & Burn, and on-chain tokenized stock dividends.",
   },
 };
 

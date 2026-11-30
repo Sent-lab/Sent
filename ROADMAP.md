@@ -20,8 +20,8 @@ Live web view: [sentmarkets.xyz/changelog](https://sentmarkets.xyz/changelog#roa
 
 - **Top Holders & Creator Analytics**  
   Live on-chain holder leaderboards, supply concentration metrics, and verified creator launch history with lifetime fee & dividend attribution.
-- **Pro Terminal Execution (Quick-Buy & PnL)**  
-  Customizable quick-buy shortcuts, real-time unrealized PnL tracking in `/portfolio`, and wallet-scoped trade activity feeds.
+- **Pro Terminal Execution & Live PnL**  
+  Customizable quick-buy shortcuts, real-time unrealized PnL tracking inside `/portfolio`, and wallet-scoped trade history feeds.
 - **Dedicated High-Throughput RPC & Edge Indexing**  
   Dedicated Conduit RPC lanes and edge-cached candle pipelines built to sustain thousands of concurrent Elysium traders at 108ms block cadence.
 
@@ -29,11 +29,11 @@ Live web view: [sentmarkets.xyz/changelog](https://sentmarkets.xyz/changelog#roa
 
 - **Permissionless RWA Dividend Assets**  
   Allow creators to stream newly listed Elysium tokenized stocks or yield-bearing RWA assets as holder dividends without upgrading core contracts.
-- **On-Chain Limit Orders & Auto-DCA on Locked V4 Pools**  
-  Hook-aware limit buys, take-profit ladders, and recurring DCA directly on permanently locked Uniswap V4 liquidity.
+- **On-Chain Limit Orders & Auto-DCA**  
+  Uniswap V4 hook-aware limit buys, take-profit ladders, and recurring DCA orders executing natively on permanently locked liquidity.
 - **Creator Co-Launch & Referral Fee Splits**  
-  Shareable launch and trading referral links routed deterministically on-chain through `SentRouter` and `SentVault` multi-wallet splits.
+  Shareable launch and trading referral links settled deterministically on-chain through `SentRouter` and `SentVault` multi-wallet splits.
 
 ---
 
-*No fixed dates and no promised yield. Order adapts as the protocol ships and the community grows.*
+*No fixed dates and no promised yield. Order adapts as the protocol ships and volume scales.*

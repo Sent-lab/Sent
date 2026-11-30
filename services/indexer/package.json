@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Reorg-safe HyperEVM event ingestion. Produces the projection per Masterplan 138.",
+  "description": "Reorg-safe Kinetiq Elysium (99901) Uniswap V4 event ingestion and projection.",
   "exports": {
     ".": "./src/ingest.ts"
   },

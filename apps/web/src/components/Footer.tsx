@@ -15,6 +15,7 @@ const CONTRACTS = [
   { label: "SentHook (0x2ACC)", addr: DEPLOYMENT.hook },
   { label: "SentRouter", addr: DEPLOYMENT.router },
   { label: "ProtocolFeeVault", addr: DEPLOYMENT.protocolFeeVault },
+  { label: "SentVault (Impl)", addr: DEPLOYMENT.vaultImplementation },
   { label: "Uniswap V4 PoolManager", addr: UNISWAP_V4_99901.poolManager },
 ] as const;
 

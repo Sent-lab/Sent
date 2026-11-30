@@ -16,7 +16,26 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { address } = await params;
   const market = await getCachedMarket(address);
-  return { title: market ? `$${market.symbol} (${market.name})` : "Token Terminal" };
+  if (!market) return { title: "Token Terminal" };
+  const title = `$${market.symbol} (${market.name})`;
+  const description = `Trade $${market.symbol} (${market.name}) on SENT — Uniswap V4 direct pool on Kinetiq Elysium (${market.quoteSymbol} pair) with permanently locked LP${
+    market.holderBps > 0 ? ` and ${market.holderBps / 100}% on-chain ${market.rewardSymbol} dividends` : ""
+  }.`;
+  return {
+    title,
+    description,
+    openGraph: {
+      title: `${title} · SENT`,
+      description,
+      url: `https://sentmarkets.xyz/t/${market.token}`,
+    },
+    twitter: {
+      card: "summary_large_image",
+      site: "@sentmarkets",
+      title: `${title} · SENT`,
+      description,
+    },
+  };
 }
 
 export default async function TokenTerminalPage({

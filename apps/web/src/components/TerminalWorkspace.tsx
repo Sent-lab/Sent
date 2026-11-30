@@ -462,8 +462,9 @@ export function TerminalWorkspace({
     const shareText = `Trading $${market.symbol} (${market.name}) on @sentmarkets — Uniswap V4 on Kinetiq Elysium with permanently locked LP${
       market.holderBps > 0 ? ` & on-chain ${market.rewardSymbol} dividends` : ""
     }.`;
-    return `https://x.com/intent/tweet?text=${encodeURIComponent(shareText)}`;
-  }, [market.symbol, market.name, market.holderBps, market.rewardSymbol]);
+    const marketUrl = `https://sentmarkets.xyz/t/${market.token}`;
+    return `https://x.com/intent/tweet?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(marketUrl)}`;
+  }, [market.symbol, market.name, market.holderBps, market.rewardSymbol, market.token]);
 
   const handleCopy = async (key: string, value: string) => {
     try {

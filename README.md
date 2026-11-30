@@ -21,6 +21,7 @@
   <a href="https://sentmarkets.xyz/create">Launch Studio</a> ·
   <a href="https://sentmarkets.xyz/explore">Explore Markets</a> ·
   <a href="https://sentmarkets.xyz/portfolio">Portfolio</a> ·
+  <a href="https://sentmarkets.xyz/changelog">Roadmap &amp; Changelog</a> ·
   <a href="https://api.sentmarkets.xyz/health">Live API</a> ·
   <a href="https://x.com/sentmarkets">X (@sentmarkets)</a>
 </p>
@@ -89,8 +90,11 @@ apps/
   web/              Next.js 15 Trading Terminal, Launch Studio (Live Dual Donuts), Portfolio (Multicall3) & Flywheel UI
 infra/
   docker/           Multi-service backend & Next.js standalone Dockerfiles + local/public Compose & Caddy SSL configs
+  deployment/       Production env templates & Elysium 99901 recovery runbook
 docs/
-  specs/            SENT v2 Elysium architecture specification
+  API.md            REST & WebSocket API reference (`api.sentmarkets.xyz` / `ws.sentmarkets.xyz`)
+ROADMAP.md          Public product roadmap (mirrored live at `sentmarkets.xyz/changelog`)
+CHANGELOG.md        Shipped release log (mirrored live at `sentmarkets.xyz/changelog`)
 ```
 
 ---

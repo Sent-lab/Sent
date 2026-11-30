@@ -399,7 +399,7 @@ export default async function FlywheelPage(): Promise<JSX.Element> {
                 ProtocolFeeVault
               </text>
               <text x="18" y="78" fill="#8B96A6" fontSize="11" fontFamily="var(--font-mono)">
-                Immutable {buybackPct} / {marketingPct} / {treasuryPct}
+                On-Chain {buybackPct} / {marketingPct} / {treasuryPct}
               </text>
             </g>
 
@@ -540,7 +540,7 @@ export default async function FlywheelPage(): Promise<JSX.Element> {
           <MobileFlowNode
             step="03 · SPLITTER"
             title="ProtocolFeeVault"
-            sub={`Immutable ${buybackPct} / ${marketingPct} / ${treasuryPct}`}
+            sub={`On-Chain ${buybackPct} / ${marketingPct} / ${treasuryPct}`}
           />
           <MobileFlowArrow />
 

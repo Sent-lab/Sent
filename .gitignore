@@ -7,8 +7,6 @@ cache/
 coverage/
 .env
 .env.*
-# The template is committed and must stay so. It carries variable NAMES and
-# nothing else — no keys, no deployed addresses, no real connection strings.
 !.env.example
 !infra/deployment/.env.public.example
 *.log
@@ -18,11 +16,7 @@ contracts/out/
 contracts/cache/
 contracts/broadcast/
 
-# Vendored Foundry deps: keep only what the compiler needs (D-007).
-# Pinned copies are committed rather than submoduled so CI builds are
-# reproducible and a retagged upstream release cannot change our bytecode
-# (Masterplan 702 dependency pinning). Everything else is upstream's own
-# tooling, docs and tests, which we neither build nor audit.
+# Vendored Foundry dependencies: keep only compiler sources
 contracts/lib/*/test/
 contracts/lib/*/scripts/
 contracts/lib/*/docs/
@@ -33,36 +27,11 @@ contracts/lib/*/lib/
 contracts/lib/*/.github/
 contracts/lib/openzeppelin-contracts/contracts/mocks/
 
-# ---------------------------------------------------------------------------
-# Private to the project, deliberately not published
-# ---------------------------------------------------------------------------
-#
-# The masterplan is the product and business specification: locked economics,
-# custody architecture, treasury and founder-profit routing, and the go-to-market
-# plan. It is the source of truth this repository implements, and most of it is
-# competitive advantage rather than anything a reader needs in order to
-# understand, audit or integrate with the code. docs/ carries what they do need.
-#
-# The brand board is the complete identity system - every logo variation, the
-# exact palette, the app icons. Publishing it makes a convincing clone cheap to
-# build, and section 507 treats domain and brand impersonation as a real attack
-# on users rather than a trademark inconvenience.
-#
-# Both stay on disk and remain the working source of truth locally.
+# Private local assets & build artifacts
 Masterplan_*.md
 Brand.png
-
-# Next build output
 apps/web/.next/
 apps/web/next-env.d.ts
-
-# Local scratch & tooling, not product code
-.superpowers/
-
-# TypeScript incremental build state. Machine-local, changes on every check.
 *.tsbuildinfo
-
-# Working files from on-chain measurement sessions. Raw dumps of token lists,
-# storage reads and old ledger text - useful while investigating, never repo
-# content, and the kind of thing that gets committed by an "add -A" reflex.
 scratch_*
+.tmp-*

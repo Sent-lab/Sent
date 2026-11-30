@@ -30,7 +30,6 @@
     "sim:metadata": "node --experimental-strip-types packages/sdk/sim/metadata.ts",
     "sim:claim": "node --experimental-strip-types packages/sdk/sim/claim.ts",
     "sim:ratelimit": "node --experimental-strip-types services/api/sim/ratelimit.ts",
-    "sim:preview": "node --experimental-strip-types services/api/sim/preview.ts",
     "sim:cache": "node --experimental-strip-types services/api/sim/cache.ts",
     "sim:observability": "node --experimental-strip-types packages/observability/sim/observability.ts",
     "sim:tx": "node --experimental-strip-types apps/web/sim/tx.ts"
