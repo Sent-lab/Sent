@@ -482,18 +482,13 @@ export function TerminalWorkspace({
     >
       {/* 1. Institutional Token Header Bar */}
       <header
-        className="glass-card"
+        className="glass-card terminal-header-grid"
         style={{
-          padding: "20px 22px",
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: "20px",
+          padding: "18px 20px",
         }}
       >
         {/* Left Identity Cluster */}
-        <div style={{ display: "grid", gap: "10px", minWidth: "260px", maxWidth: "660px" }}>
+        <div style={{ display: "grid", gap: "10px", minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
             <div
               className="mono"
@@ -671,15 +666,8 @@ export function TerminalWorkspace({
           </div>
         </div>
 
-        {/* Right KPI Strip — Live $USD + Quote Subtitles */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(118px, auto))",
-            gap: "14px 22px",
-            alignItems: "start",
-          }}
-        >
+        {/* Right KPI Strip — Live $USD + Quote Subtitles (3×2 Bento Grid) */}
+        <div className="terminal-kpi-grid">
           <KpiCell
             label="Market Cap"
             value={
@@ -963,15 +951,15 @@ export function TerminalWorkspace({
             {/* TAB 1: Trades */}
             {activeTab === "trades" && (
               <div style={{ overflowX: "auto" }}>
-                <table className="table-luxury">
+                <table className="table-luxury table-luxury-compact">
                   <thead>
                     <tr>
                       <th>SIDE</th>
-                      <th>USD VALUE</th>
-                      <th>QUOTE ({market.quoteSymbol})</th>
-                      <th>TOKEN ({market.symbol})</th>
-                      <th>FEE ({market.quoteSymbol})</th>
-                      <th title="Swap executor or router address">EXECUTOR</th>
+                      <th>USD</th>
+                      <th>{market.quoteSymbol}</th>
+                      <th>{market.symbol}</th>
+                      <th>FEE</th>
+                      <th title="Swap executor or router address">TRADER</th>
                       <th>TIME</th>
                       <th style={{ textAlign: "right" }}>TX</th>
                     </tr>
@@ -993,13 +981,15 @@ export function TerminalWorkspace({
                         const quoteNum = Number(formatUnits(safeBigInt(s.quoteAmount), market.quoteDecimals));
                         const tradeUsd = quoteUsd !== null ? quoteNum * quoteUsd : null;
                         const tradeUsdLabel = formatUsdCompact(tradeUsd) ?? "—";
-                        const quoteFormatted = quoteNum.toLocaleString("en-US", {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 4,
-                        });
-                        const tokenFormatted = Number(
-                          formatUnits(safeBigInt(s.tokenAmount), 18),
-                        ).toLocaleString("en-US", { maximumFractionDigits: 0 });
+                        const quoteFormatted =
+                          quoteNum >= 1000
+                            ? formatCompactNumber(quoteNum, 2)
+                            : quoteNum.toLocaleString("en-US", {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 3,
+                              });
+                        const tokenNum = Number(formatUnits(safeBigInt(s.tokenAmount), 18));
+                        const tokenFormatted = formatCompactNumber(tokenNum, 2);
                         const feeNum = Number(formatUnits(totalFeeWei, market.quoteDecimals));
                         const feeFormatted =
                           totalFeeWei === 0n
@@ -1008,7 +998,7 @@ export function TerminalWorkspace({
                               ? "<0.0001"
                               : feeNum.toLocaleString("en-US", {
                                   minimumFractionDigits: 2,
-                                  maximumFractionDigits: 5,
+                                  maximumFractionDigits: 4,
                                 });
                         const timeLabel =
                           nowSec !== null ? formatRelativeTime(s.timestamp, nowSec) : formatUtcShort(s.timestamp);
@@ -1021,9 +1011,9 @@ export function TerminalWorkspace({
                                 style={{
                                   display: "inline-flex",
                                   alignItems: "center",
-                                  padding: "3px 9px",
+                                  padding: "2px 8px",
                                   borderRadius: "999px",
-                                  fontSize: "11px",
+                                  fontSize: "10.5px",
                                   fontWeight: 700,
                                   background: isBuyRow ? "var(--up-dim)" : "var(--down-dim)",
                                   color: isBuyRow ? "var(--up)" : "var(--down)",
@@ -1045,16 +1035,16 @@ export function TerminalWorkspace({
                             >
                               {tradeUsdLabel}
                             </td>
-                            <td className="mono num" style={{ fontWeight: 600, color: "var(--text)" }}>
+                            <td className="mono num" style={{ fontWeight: 600, color: "var(--text)", whiteSpace: "nowrap" }}>
                               {quoteFormatted}
                             </td>
-                            <td className="mono num" style={{ color: "var(--text-secondary)" }}>
+                            <td className="mono num" style={{ color: "var(--text-secondary)", whiteSpace: "nowrap" }}>
                               {tokenFormatted}
                             </td>
-                            <td className="mono num" style={{ color: "var(--text-dim)" }}>
+                            <td className="mono num" style={{ color: "var(--text-dim)", whiteSpace: "nowrap" }}>
                               {feeFormatted}
                             </td>
-                            <td className="mono" style={{ color: "var(--text-dim)" }}>
+                            <td className="mono" style={{ color: "var(--text-dim)", whiteSpace: "nowrap" }}>
                               <a
                                 href={`${EXPLORER_ADDRESS_BASE}/${s.sender}`}
                                 target="_blank"
@@ -1067,7 +1057,7 @@ export function TerminalWorkspace({
                             <td
                               className="mono"
                               title={formatUtcShort(s.timestamp)}
-                              style={{ color: "var(--text-dim)", fontSize: "11.5px", whiteSpace: "nowrap" }}
+                              style={{ color: "var(--text-dim)", fontSize: "11px", whiteSpace: "nowrap" }}
                             >
                               {timeLabel}
                             </td>
@@ -1076,13 +1066,14 @@ export function TerminalWorkspace({
                                 href={`${EXPLORER_TX_BASE}/${s.txHash}`}
                                 target="_blank"
                                 rel="noreferrer"
+                                title={s.txHash}
                                 style={{
                                   color: "var(--volt)",
-                                  fontSize: "12px",
+                                  fontSize: "11.5px",
                                   fontWeight: 600,
                                 }}
                               >
-                                {truncateHash(s.txHash)} ↗
+                                {truncateAddress(s.txHash)} ↗
                               </a>
                             </td>
                           </tr>
@@ -1750,15 +1741,43 @@ function KpiCell({
   const color =
     accent === "volt" ? "var(--volt)" : accent === "warn" ? "var(--warn)" : "var(--text)";
   return (
-    <div style={{ display: "grid", gap: "2px" }}>
-      <span style={{ fontSize: "11px", color: "var(--text-dim)", whiteSpace: "nowrap" }}>
+    <div
+      style={{
+        display: "grid",
+        gap: "3px",
+        padding: "10px 12px",
+        borderRadius: "10px",
+        background: "rgba(255, 255, 255, 0.024)",
+        border: "1px solid rgba(255, 255, 255, 0.06)",
+        minWidth: 0,
+      }}
+    >
+      <span style={{ fontSize: "10.5px", color: "var(--text-dim)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
         {label}
       </span>
-      <span className="kpi-value" style={{ fontSize: "16.5px", color, whiteSpace: "nowrap" }}>
+      <span
+        className="kpi-value"
+        style={{
+          fontSize: "15.5px",
+          color,
+          whiteSpace: "nowrap",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+        }}
+      >
         {value}
       </span>
       {sub && (
-        <span className="mono num" style={{ fontSize: "10.5px", color: "var(--text-dim)", whiteSpace: "nowrap" }}>
+        <span
+          className="mono num"
+          style={{
+            fontSize: "10.5px",
+            color: "var(--text-dim)",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
+        >
           {sub}
         </span>
       )}

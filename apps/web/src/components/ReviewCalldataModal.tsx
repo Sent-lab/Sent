@@ -456,24 +456,30 @@ export function ReviewCalldataModal({ intent, onClose, onSuccess }: Props): JSX.
         )}
 
         <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end", paddingTop: "2px" }}>
-          <button type="button" onClick={onClose} disabled={busy} className="btn-ghost">
-            Close
-          </button>
-          <button type="button" disabled={busy} onClick={() => void handleSign()} className="btn-volt">
-            {!wallet.address
-              ? wallet.connecting
-                ? "Connecting…"
-                : "Connect Wallet"
-              : txStatus === "signing"
-                ? "Signing in Wallet…"
-                : txStatus === "pending"
-                  ? "Confirming on Elysium…"
-                  : txStatus === "confirmed"
-                    ? "Sign Again"
-                    : txStatus === "reverted"
-                      ? "Retry Transaction"
-                      : "Confirm & Sign"}
-          </button>
+          {txStatus === "confirmed" ? (
+            <button type="button" onClick={onClose} className="btn-volt">
+              Done
+            </button>
+          ) : (
+            <>
+              <button type="button" onClick={onClose} disabled={busy} className="btn-ghost">
+                Close
+              </button>
+              <button type="button" disabled={busy} onClick={() => void handleSign()} className="btn-volt">
+                {!wallet.address
+                  ? wallet.connecting
+                    ? "Connecting…"
+                    : "Connect Wallet"
+                  : txStatus === "signing"
+                    ? "Signing in Wallet…"
+                    : txStatus === "pending"
+                      ? "Confirming on Elysium…"
+                      : txStatus === "reverted"
+                        ? "Retry Transaction"
+                        : "Confirm & Sign"}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

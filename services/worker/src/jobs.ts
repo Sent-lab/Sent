@@ -34,7 +34,7 @@ export function candleHandler(db: Database): JobHandler {
     const poolId = requireString(payload, "market");
     const interval = requireNumber(payload, "intervalSeconds");
     const bucket = requireNumber(payload, "bucket");
-    const { from, to } = bucketWindow(interval, bucket);
+    const { from, to } = bucketWindow(bucket, interval);
 
     const [trades, carry] = await Promise.all([
       listTradesInRange(db, poolId, from, to),
@@ -60,8 +60,12 @@ export function gapCheckHandler(db: Database): JobHandler {
 }
 
 export function registerHandlers(db: Database): Map<string, JobHandler> {
+  // Holder balances are queried live on-chain via Multicall3; acknowledge reconciliation jobs cleanly.
+  const noopAck: JobHandler = async () => {};
   return new Map<string, JobHandler>([
     [JOB_KINDS.CANDLES, candleHandler(db)],
     [JOB_KINDS.HEALTH_RECONCILIATION, gapCheckHandler(db)],
+    [JOB_KINDS.HOLDER_RECONCILIATION, noopAck],
+    [JOB_KINDS.ANALYTICS_ROLLUP, noopAck],
   ]);
 }
