@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 410" width="1200" height="410" role="img" aria-label="SENT On-Chain Fee Routing and $SENT Flywheel Architecture">
+  <defs>
+    <linearGradient id="canvasBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#06080A"/>
+      <stop offset="100%" stop-color="#0B1014"/>
+    </linearGradient>
+    <linearGradient id="voltStroke" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#C6F600"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#FFFFFF" fill-opacity="0.06"/>
+    </pattern>
+    <style>
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+      .flow-a { stroke-dasharray: 8 10; animation: move 1.8s linear infinite; }
+      .flow-b { stroke-dasharray: 8 10; animation: move 2.3s linear infinite; }
+      .glow-pulse { animation: pulse 2.4s ease-in-out infinite; }
+      @keyframes move { to { stroke-dashoffset: -36; } }
+      @keyframes pulse { 0%, 100% { opacity: 0.7; } 50% { opacity: 1; } }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="408" rx="20" fill="url(#canvasBg)" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  <rect x="1" y="1" width="1198" height="408" rx="20" fill="url(#dots)"/>
+
+  <!-- Header -->
+  <text x="36" y="42" fill="#C6F600" font-size="11.5" font-weight="700" letter-spacing="1.6" class="mono">ON-CHAIN VALUE FLOW · ZERO OFF-CHAIN CUSTODY</text>
+  <text x="36" y="68" fill="#FFFFFF" font-size="22" font-weight="700" class="sans">Uniswap V4 Hook Fee Engine &amp; $SENT Buyback Flywheel</text>
+
+  <!-- Animated connectors -->
+  <!-- Pool -> ProtocolFeeVault (top) -->
+  <path d="M 310 198 C 365 198, 370 142, 434 142" fill="none" stroke="#C6F600" stroke-opacity="0.22" stroke-width="3"/>
+  <path d="M 310 198 C 365 198, 370 142, 434 142" fill="none" stroke="#C6F600" stroke-width="2.5" class="flow-a"/>
+  <!-- Pool -> SentVault (bottom) -->
+  <path d="M 310 242 C 365 242, 370 302, 434 302" fill="none" stroke="#34D399" stroke-opacity="0.22" stroke-width="3"/>
+  <path d="M 310 242 C 365 242, 370 302, 434 302" fill="none" stroke="#34D399" stroke-width="2.5" class="flow-b"/>
+
+  <!-- ProtocolFeeVault -> 3 outputs -->
+  <path d="M 724 126 C 780 126, 790 112, 848 112" fill="none" stroke="#C6F600" stroke-width="2.4" class="flow-a"/>
+  <path d="M 724 146 C 780 146, 790 166, 848 166" fill="none" stroke="#94A3B8" stroke-width="1.8" class="flow-b"/>
+
+  <!-- SentVault -> 3 outputs -->
+  <path d="M 724 278 C 780 278, 790 248, 848 248" fill="none" stroke="#34D399" stroke-width="2" class="flow-b"/>
+  <path d="M 724 302 C 780 302, 790 302, 848 302" fill="none" stroke="#FBBF24" stroke-width="2" class="flow-a"/>
+  <path d="M 724 326 C 780 326, 790 356, 848 356" fill="none" stroke="#38BDF8" stroke-width="2" class="flow-b"/>
+
+  <!-- NODE 1: Left V4 Pool + SentHook -->
+  <g transform="translate(36, 134)">
+    <rect x="0" y="0" width="274" height="172" rx="16" fill="#0E1419" stroke="#C6F600" stroke-opacity="0.5" stroke-width="1.5"/>
+    <rect x="16" y="16" width="128" height="22" rx="11" fill="#C6F600" fill-opacity="0.14"/>
+    <text x="80" y="31" text-anchor="middle" fill="#C6F600" font-size="10.5" font-weight="700" class="mono">SENTHOOK · 0x2ACC</text>
+    <text x="16" y="64" fill="#FFFFFF" font-size="19" font-weight="700" class="sans">Uniswap V4 Pool</text>
+    <text x="16" y="88" fill="#9AA7B2" font-size="12.5" class="mono">• 1,000,000,000 fixed supply</text>
+    <text x="16" y="108" fill="#9AA7B2" font-size="12.5" class="mono">• 100% single-sided seed</text>
+    <text x="16" y="128" fill="#9AA7B2" font-size="12.5" class="mono">• beforeRemoveLiquidity REVERT</text>
+    <text x="16" y="150" fill="#34D399" font-size="12" font-weight="700" class="mono">✓ PERMANENTLY LOCKED LP</text>
+  </g>
+
+  <!-- Branch labels -->
+  <rect x="334" y="148" width="84" height="20" rx="10" fill="#131910" stroke="#C6F600" stroke-opacity="0.5"/>
+  <text x="376" y="162" text-anchor="middle" fill="#C6F600" font-size="10.5" font-weight="700" class="mono">0.40% FLAT</text>
+
+  <rect x="334" y="274" width="84" height="20" rx="10" fill="#0F1B18" stroke="#34D399" stroke-opacity="0.5"/>
+  <text x="376" y="288" text-anchor="middle" fill="#34D399" font-size="10.5" font-weight="700" class="mono">0%–10% TAX</text>
+
+  <!-- NODE 2A: ProtocolFeeVault -->
+  <g transform="translate(434, 92)">
+    <rect x="0" y="0" width="290" height="106" rx="14" fill="#0F1418" stroke="#C6F600" stroke-opacity="0.45"/>
+    <text x="16" y="26" fill="#C6F600" font-size="10.5" font-weight="700" letter-spacing="1" class="mono">PROTOCOL FLYWHEEL</text>
+    <text x="16" y="52" fill="#FFFFFF" font-size="17.5" font-weight="700" class="sans">ProtocolFeeVault</text>
+    <text x="16" y="75" fill="#9AA7B2" font-size="12" class="mono">Collects 0.40% from every launchpad</text>
+    <text x="16" y="92" fill="#9AA7B2" font-size="12" class="mono">swap across HYPE, KNTQ &amp; Stock pairs</text>
+  </g>
+
+  <!-- NODE 2B: Composable SentVault -->
+  <g transform="translate(434, 240)">
+    <rect x="0" y="0" width="290" height="124" rx="14" fill="#0F1418" stroke="#34D399" stroke-opacity="0.45"/>
+    <text x="16" y="26" fill="#34D399" font-size="10.5" font-weight="700" letter-spacing="1" class="mono">EIP-1167 PER-TOKEN VAULT</text>
+    <text x="16" y="52" fill="#FFFFFF" font-size="17.5" font-weight="700" class="sans">SentVault (Composable)</text>
+    <text x="16" y="75" fill="#9AA7B2" font-size="12" class="mono">Lower-only swap tax + optional</text>
+    <text x="16" y="92" fill="#9AA7B2" font-size="12" class="mono">anti-sniper decay. Allocates 100%</text>
+    <text x="16" y="109" fill="#9AA7B2" font-size="12" class="mono">to creator, burn, or 1h dividends.</text>
+  </g>
+
+  <!-- RIGHT OUTPUTS: Top (Protocol) -->
+  <g transform="translate(848, 86)">
+    <rect x="0" y="0" width="316" height="52" rx="12" fill="#131A0B" stroke="#C6F600" stroke-opacity="0.7" class="glow-pulse"/>
+    <text x="16" y="22" fill="#C6F600" font-size="12.5" font-weight="700" class="mono">50% → BUYBACK &amp; BURN $SENT</text>
+    <text x="16" y="40" fill="#B5C0C9" font-size="11.5" class="mono">Swaps on V4 &amp; burns permanently to 0xdead</text>
+  </g>
+
+  <g transform="translate(848, 146)">
+    <rect x="0" y="0" width="316" height="44" rx="12" fill="#0E1318" stroke="#FFFFFF" stroke-opacity="0.14"/>
+    <text x="16" y="27" fill="#E2E8F0" font-size="12.5" font-weight="600" class="mono">30% MARKETING  ·  20% TREASURY</text>
+  </g>
+
+  <!-- RIGHT OUTPUTS: Bottom (Token Vault) -->
+  <g transform="translate(848, 224)">
+    <rect x="0" y="0" width="316" height="46" rx="12" fill="#0D1615" stroke="#34D399" stroke-opacity="0.4"/>
+    <text x="16" y="21" fill="#34D399" font-size="12" font-weight="700" class="mono">CREATOR SPLIT (UP TO 5 WALLETS)</text>
+    <text x="16" y="38" fill="#9AA7B2" font-size="11" class="mono">Unlocked from block 1 · 1-click pull claim</text>
+  </g>
+
+  <g transform="translate(848, 279)">
+    <rect x="0" y="0" width="316" height="46" rx="12" fill="#17140D" stroke="#FBBF24" stroke-opacity="0.4"/>
+    <text x="16" y="21" fill="#FBBF24" font-size="12" font-weight="700" class="mono">TOKEN BUYBACK &amp; BURN</text>
+    <text x="16" y="38" fill="#9AA7B2" font-size="11" class="mono">MEV-chunked V4 buyback → 0x0000...dEaD</text>
+  </g>
+
+  <g transform="translate(848, 334)">
+    <rect x="0" y="0" width="316" height="46" rx="12" fill="#0D151B" stroke="#38BDF8" stroke-opacity="0.4"/>
+    <text x="16" y="21" fill="#38BDF8" font-size="12" font-weight="700" class="mono">1H STREAMING STOCK DIVIDENDS</text>
+    <text x="16" y="38" fill="#9AA7B2" font-size="11" class="mono">wNVDAx · wSPYx · EQTSLA · HYPE · KNTQ · USDC</text>
+  </g>
+</svg>
