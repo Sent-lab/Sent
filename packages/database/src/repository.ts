@@ -56,6 +56,19 @@ export interface SwapRow {
   readonly timestamp: number;
 }
 
+export interface VaultEventRow {
+  readonly blockNumber: bigint;
+  readonly logIndex: number;
+  readonly txHash: `0x${string}`;
+  readonly poolId: `0x${string}`;
+  readonly kind: "FLUSH" | "BUYBACK_BURN" | "DIVIDENDS_STREAMED" | "DIVIDENDS_CLAIMED" | "CREATOR_CLAIMED";
+  readonly actor: `0x${string}` | null;
+  readonly asset: `0x${string}` | null;
+  readonly amountA: bigint;
+  readonly amountB: bigint;
+  readonly timestamp: number;
+}
+
 export interface FlywheelSummary {
   readonly totalSentBurned: bigint;
   readonly totalBuybackQuote: bigint;
@@ -394,6 +407,25 @@ export async function listSwaps(db: Db, poolId: string, limit = 80): Promise<Swa
     vaultFee: big(r.vault_fee, "vault_fee"),
     tickAfter: Number(r.tick_after),
     priceWad: big(r.price_wad, "price_wad"),
+    timestamp: Number(big(r.timestamp, "timestamp")),
+  }));
+}
+
+export async function listVaultEvents(db: Db, poolId: string, limit = 60): Promise<VaultEventRow[]> {
+  const rows = await db.query<Record<string, unknown>>(
+    `SELECT * FROM vault_events WHERE pool_id = $1 ORDER BY block_number DESC, log_index DESC LIMIT $2`,
+    [toBytes(poolId), Math.max(1, Math.min(limit, 250))],
+  );
+  return rows.map((r) => ({
+    blockNumber: big(r.block_number, "block_number"),
+    logIndex: Number(r.log_index),
+    txHash: hexBytes(r.tx_hash, "tx_hash"),
+    poolId: hexBytes(r.pool_id, "pool_id"),
+    kind: String(r.kind) as VaultEventRow["kind"],
+    actor: r.actor === null ? null : addr(r.actor, "actor"),
+    asset: r.asset === null ? null : addr(r.asset, "asset"),
+    amountA: big(r.amount_a, "amount_a"),
+    amountB: big(r.amount_b, "amount_b"),
     timestamp: Number(big(r.timestamp, "timestamp")),
   }));
 }

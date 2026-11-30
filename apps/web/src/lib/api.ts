@@ -238,6 +238,65 @@ export async function getCandles(id: string, interval = 300, limit = 200): Promi
   return data?.candles ?? [];
 }
 
+export interface VaultEventView {
+  readonly blockNumber: string;
+  readonly logIndex: number;
+  readonly txHash: `0x${string}`;
+  readonly poolId: `0x${string}`;
+  readonly kind: "FLUSH" | "BUYBACK_BURN" | "DIVIDENDS_STREAMED" | "DIVIDENDS_CLAIMED" | "CREATOR_CLAIMED";
+  readonly actor: `0x${string}` | null;
+  readonly asset: `0x${string}` | null;
+  readonly assetSymbol: string | null;
+  readonly assetDecimals: number;
+  readonly amountA: string;
+  readonly amountB: string;
+  readonly timestamp: number;
+}
+
+export interface PriceSnapshot {
+  readonly updatedAt: number;
+  readonly byAddress: Record<string, number>;
+  readonly bySymbol: Record<string, number>;
+}
+
+const EMPTY_PRICES: PriceSnapshot = {
+  updatedAt: 0,
+  byAddress: { "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65": 1 },
+  bySymbol: { USDC: 1 },
+};
+
+export async function getPrices(): Promise<PriceSnapshot> {
+  const data = await fetchJson<PriceSnapshot>("/v1/prices");
+  return data ?? EMPTY_PRICES;
+}
+
+export async function getVaultEvents(id: string, limit = 60): Promise<VaultEventView[]> {
+  const data = await fetchJson<{ events: VaultEventView[] }>(`/v1/markets/${id}/events?limit=${limit}`);
+  return data?.events ?? [];
+}
+
+export function resolveUsdPrice(prices: PriceSnapshot | undefined, address: string, symbol?: string): number | null {
+  if (!prices) return null;
+  const byAddr = prices.byAddress[address.toLowerCase()];
+  if (typeof byAddr === "number" && Number.isFinite(byAddr) && byAddr > 0) return byAddr;
+  if (symbol) {
+    const bySym = prices.bySymbol[symbol];
+    if (typeof bySym === "number" && Number.isFinite(bySym) && bySym > 0) return bySym;
+  }
+  return null;
+}
+
+export function formatUsdCompact(usd: number | null | undefined): string | null {
+  if (usd === null || usd === undefined || !Number.isFinite(usd) || usd < 0) return null;
+  if (usd === 0) return "$0";
+  if (usd >= 1_000_000_000) return `$${(usd / 1_000_000_000).toFixed(2)}B`;
+  if (usd >= 1_000_000) return `$${(usd / 1_000_000).toFixed(2)}M`;
+  if (usd >= 1_000) return `$${(usd / 1_000).toFixed(2)}K`;
+  if (usd >= 1) return `$${usd.toFixed(2)}`;
+  if (usd >= 0.01) return `$${usd.toFixed(4)}`;
+  return `$${usd.toExponential(2)}`;
+}
+
 export async function getFlywheel(): Promise<FlywheelView> {
   const data = await fetchJson<FlywheelView>("/v1/flywheel");
   return (

@@ -10,7 +10,7 @@ import {
   UNISWAP_V4_99901,
   findCuratedAsset,
 } from "@sent/config";
-import type { CandleRow, FlywheelSummary, MarketRow, SwapRow } from "@sent/database";
+import type { CandleRow, FlywheelSummary, MarketRow, SwapRow, VaultEventRow } from "@sent/database";
 import { graduationProgressBps, tickToMarketCapQuote, tickToPriceQuotePerToken } from "@sent/economics";
 
 export interface MarketView {
@@ -156,6 +156,88 @@ export function formatCandleView(c: CandleRow) {
     volume: c.volume.toString(),
     tradeCount: c.tradeCount,
   };
+}
+
+export function formatVaultEventView(e: VaultEventRow) {
+  const assetMeta = e.asset ? findCuratedAsset(e.asset) : undefined;
+  return {
+    blockNumber: e.blockNumber.toString(),
+    logIndex: e.logIndex,
+    txHash: e.txHash,
+    poolId: e.poolId,
+    kind: e.kind,
+    actor: e.actor,
+    asset: e.asset,
+    assetSymbol: assetMeta?.symbol ?? null,
+    assetDecimals: assetMeta?.decimals ?? 18,
+    amountA: e.amountA.toString(),
+    amountB: e.amountB.toString(),
+    timestamp: e.timestamp,
+  };
+}
+
+export interface PriceSnapshot {
+  readonly updatedAt: number;
+  readonly byAddress: Record<string, number>;
+  readonly bySymbol: Record<string, number>;
+}
+
+let cachedPrices: PriceSnapshot | null = null;
+let lastPriceFetchMs = 0;
+const PRICE_TTL_MS = 30_000;
+
+/**
+ * Fetches live USD spot mid-prices for all curated Elysium quotes/stocks from HyperCore (`allMids`).
+ * Cached for 30s in-memory; fails softly to last known values or USDC=$1 so API never stalls.
+ */
+export async function getLiveAssetPrices(): Promise<PriceSnapshot> {
+  const now = Date.now();
+  if (cachedPrices !== null && now - lastPriceFetchMs < PRICE_TTL_MS) {
+    return cachedPrices;
+  }
+
+  const byAddress: Record<string, number> = {};
+  const bySymbol: Record<string, number> = {};
+
+  for (const asset of CURATED_QUOTES_99901) {
+    if (asset.kind === "stable") {
+      byAddress[asset.address.toLowerCase()] = 1;
+      bySymbol[asset.symbol] = 1;
+    }
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4_000);
+    const res = await fetch("https://api.hyperliquid.xyz/info", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "allMids" }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+
+    if (res.ok) {
+      const mids = (await res.json()) as Record<string, string>;
+      for (const asset of CURATED_QUOTES_99901) {
+        if (asset.hypercoreMarket && mids[asset.hypercoreMarket]) {
+          const px = Number(mids[asset.hypercoreMarket]);
+          if (Number.isFinite(px) && px > 0) {
+            byAddress[asset.address.toLowerCase()] = px;
+            bySymbol[asset.symbol] = px;
+          }
+        }
+      }
+      cachedPrices = { updatedAt: Math.floor(now / 1000), byAddress, bySymbol };
+      lastPriceFetchMs = now;
+      return cachedPrices;
+    }
+  } catch {
+    // Graceful fallback to last cached snapshot
+  }
+
+  if (cachedPrices !== null) return cachedPrices;
+  return { updatedAt: Math.floor(now / 1000), byAddress, bySymbol };
 }
 
 export function formatFlywheelView(summary: FlywheelSummary) {

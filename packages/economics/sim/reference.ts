@@ -4,6 +4,7 @@ import {
   computeProtocolSplit,
   computeSwapFees,
   computeVaultSplit,
+  estimateDevBuyOnV4,
   graduationProgressBps,
   isGraduatedTick,
   tickToMarketCapQuote,
@@ -72,5 +73,27 @@ assert.equal(proto.buybackSent, 500_000_000_000_000_001n);
 
 const vault = computeVaultSplit(10n ** 18n, [2000], 3000, 5000);
 assert.equal(vault.creatorTotal + vault.buybackBurn + vault.holderDividends, 10n ** 18n);
+
+// 5. Dev Buy single-sided V4 constant-liquidity curve estimate parity
+const dev50 = estimateDevBuyOnV4({
+  quoteIs0StartTick: 169800,
+  curveSpan: 200000,
+  graduationTicks: 28200,
+  quoteDecimals: 18,
+  devBuyQuote: 50,
+});
+assert.ok(dev50.supplyPct > 53 && dev50.supplyPct < 55, `unexpected 50 HYPE supplyPct: ${dev50.supplyPct}`);
+assert.equal(dev50.devHoldWarning, true);
+assert.ok(dev50.postBuyMcapQuote > dev50.openingMcapQuote * 4);
+
+const dev0 = estimateDevBuyOnV4({
+  quoteIs0StartTick: 169800,
+  curveSpan: 200000,
+  graduationTicks: 28200,
+  quoteDecimals: 18,
+  devBuyQuote: 0,
+});
+assert.equal(dev0.tokensOut, 0);
+assert.equal(dev0.devHoldWarning, false);
 
 console.log("sim:economics PASS (Elysium V4 parity verified)");

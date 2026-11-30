@@ -11,6 +11,7 @@ import {
   listCandles,
   listMarkets,
   listSwaps,
+  listVaultEvents,
 } from "@sent/database";
 import { createLogger } from "@sent/observability/logger";
 import { RateLimiter, READ_LIMIT, clientKey } from "./ratelimit.ts";
@@ -19,6 +20,8 @@ import {
   formatCandleView,
   formatFlywheelView,
   formatSwapView,
+  formatVaultEventView,
+  getLiveAssetPrices,
   toMarketView,
 } from "./handlers.ts";
 
@@ -82,6 +85,8 @@ export async function createServer(db: Database, config: ServerConfig): Promise<
 
   app.get("/v1/config", async () => buildConfigResponse(config));
 
+  app.get("/v1/prices", async () => getLiveAssetPrices());
+
   app.get("/v1/markets", async (req) => {
     const q = (req.query ?? {}) as Record<string, string | undefined>;
     const filter = VALID_FILTERS.has(q.filter ?? "")
@@ -127,6 +132,18 @@ export async function createServer(db: Database, config: ServerConfig): Promise<
     const limit = Math.max(1, Math.min(Number(q.limit ?? 300) || 300, 1000));
     const candles = await listCandles(db, row.poolId, intervalS, limit);
     return { candles: candles.map(formatCandleView) };
+  });
+
+  app.get("/v1/markets/:id/events", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = /^0x[0-9a-fA-F]{40}$|^0x[0-9a-fA-F]{64}$/.test(id)
+      ? await getMarketByTokenOrPool(db, id)
+      : null;
+    if (row === null) return reply.status(404).send({ error: "MARKET_NOT_FOUND" });
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const limit = Math.max(1, Math.min(Number(q.limit ?? 60) || 60, 250));
+    const events = await listVaultEvents(db, row.poolId, limit);
+    return { events: events.map(formatVaultEventView) };
   });
 
   app.get("/v1/flywheel", async () => {

@@ -63,3 +63,80 @@ export function isGraduatedTick(
 ): boolean {
   return tokenIs0 ? currentTick >= graduationTick : currentTick <= graduationTick;
 }
+
+export interface DevBuyEstimate {
+  readonly tokensOut: number;
+  readonly supplyPct: number;
+  readonly openingPriceQuote: number;
+  readonly openingMcapQuote: number;
+  readonly graduationMcapQuote: number;
+  readonly postBuyPriceQuote: number;
+  readonly postBuyMcapQuote: number;
+  readonly priceImpactPct: number;
+  readonly protocolFeeQuote: number;
+  readonly devHoldWarning: boolean;
+}
+
+/**
+ * Exact constant-liquidity Uniswap V4 single-sided Dev Buy estimate matching `SentFactory.launch`.
+ *
+ * Dev Buy is exempt from creator tax & anti-sniper fees; only `protocolFeePips` (0.40%) applies.
+ */
+export function estimateDevBuyOnV4(params: {
+  readonly quoteIs0StartTick: number;
+  readonly curveSpan: number;
+  readonly graduationTicks: number;
+  readonly quoteDecimals: number;
+  readonly devBuyQuote: number;
+  readonly protocolFeePips?: number;
+}): DevBuyEstimate {
+  const protocolFeePips = params.protocolFeePips ?? 4_000;
+  const openingPriceQuote = tickToPriceQuotePerToken(params.quoteIs0StartTick, params.quoteDecimals, false);
+  const openingMcapQuote = openingPriceQuote * TOTAL_SUPPLY_TOKENS;
+  const graduationMcapQuote =
+    tickToPriceQuotePerToken(params.quoteIs0StartTick - params.graduationTicks, params.quoteDecimals, false) *
+    TOTAL_SUPPLY_TOKENS;
+
+  if (!Number.isFinite(params.devBuyQuote) || params.devBuyQuote <= 0) {
+    return {
+      tokensOut: 0,
+      supplyPct: 0,
+      openingPriceQuote,
+      openingMcapQuote,
+      graduationMcapQuote,
+      postBuyPriceQuote: openingPriceQuote,
+      postBuyMcapQuote: openingMcapQuote,
+      priceImpactPct: 0,
+      protocolFeeQuote: 0,
+      devHoldWarning: false,
+    };
+  }
+
+  const sqrtStart = Math.sqrt(openingPriceQuote);
+  const sqrtEnd = sqrtStart * Math.pow(1.0001, params.curveSpan / 2);
+  const invSpan = 1 / sqrtStart - 1 / sqrtEnd;
+  const liquidity = TOTAL_SUPPLY_TOKENS / invSpan;
+
+  const protocolFeeQuote = (params.devBuyQuote * protocolFeePips) / 1_000_000;
+  const netQuote = Math.max(0, params.devBuyQuote - protocolFeeQuote);
+
+  const sqrtAfter = Math.min(sqrtEnd, sqrtStart + netQuote / liquidity);
+  const tokensOut = Math.max(0, Math.min(TOTAL_SUPPLY_TOKENS, liquidity * (1 / sqrtStart - 1 / sqrtAfter)));
+  const supplyPct = (tokensOut / TOTAL_SUPPLY_TOKENS) * 100;
+  const postBuyPriceQuote = sqrtAfter * sqrtAfter;
+  const postBuyMcapQuote = postBuyPriceQuote * TOTAL_SUPPLY_TOKENS;
+  const priceImpactPct = openingPriceQuote > 0 ? ((postBuyPriceQuote - openingPriceQuote) / openingPriceQuote) * 100 : 0;
+
+  return {
+    tokensOut,
+    supplyPct,
+    openingPriceQuote,
+    openingMcapQuote,
+    graduationMcapQuote,
+    postBuyPriceQuote,
+    postBuyMcapQuote,
+    priceImpactPct,
+    protocolFeeQuote,
+    devHoldWarning: supplyPct > 10,
+  };
+}
