@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { ELYSIUM_MAINNET_CHAIN_ID, CURATED_QUOTES_99901, STOCK_REWARDS_99901 } from "../src/chain.ts";
-import { chainEnv, keeperEnv, ConfigError } from "../src/env.ts";
+import { apiEnv, chainEnv, keeperEnv, realtimeEnv, ConfigError } from "../src/env.ts";
 
 // Defaults to Elysium 99901
 const cfg = chainEnv({
@@ -27,5 +27,11 @@ assert.throws(
 const dryKeeper = keeperEnv({});
 assert.equal(dryKeeper.privateKey, null);
 assert.equal(dryKeeper.maxSlippageBps, 150);
+
+// PaaS PORT fallback (Railway) while explicit API_PORT/REALTIME_PORT still wins
+assert.equal(apiEnv({ PORT: "4000" }).port, 4000);
+assert.equal(apiEnv({ PORT: "4000", API_PORT: "8080" }).port, 8080);
+assert.equal(realtimeEnv({ PORT: "4001" }).port, 4001);
+assert.equal(realtimeEnv({ PORT: "4001", REALTIME_PORT: "8081" }).port, 8081);
 
 console.log("sim:config PASS (Elysium 99901)");

@@ -148,7 +148,7 @@ export interface ApiEnv {
 
 export function apiEnv(env: Env = process.env): ApiEnv {
   return {
-    port: integer(env, "API_PORT", 8080),
+    port: integer(env, "API_PORT", integer(env, "PORT", 8080)),
     host: optional(env, "API_HOST", "0.0.0.0"),
     refreshIntervalMs: integer(env, "API_REFRESH_INTERVAL_MS", 2_000),
     allowedOrigins: origins(env, "API_ALLOWED_ORIGINS"),
@@ -166,7 +166,7 @@ export interface RealtimeEnv {
 
 export function realtimeEnv(env: Env = process.env): RealtimeEnv {
   return {
-    port: integer(env, "REALTIME_PORT", 8081),
+    port: integer(env, "REALTIME_PORT", integer(env, "PORT", 8081)),
     host: optional(env, "REALTIME_HOST", "0.0.0.0"),
     replayCapacity: integer(env, "REALTIME_REPLAY_CAPACITY", 8_192),
     heartbeatMs: integer(env, "REALTIME_HEARTBEAT_MS", 30_000),
