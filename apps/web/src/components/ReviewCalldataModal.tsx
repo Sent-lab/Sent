@@ -14,30 +14,33 @@ interface Props {
 
 const EXPLORER_TX_BASE = "https://elysium.kinetiq.xyz/explorer/tx";
 
+type TxStatus = "idle" | "signing" | "pending" | "confirmed" | "reverted" | "timeout";
+
 export function ReviewCalldataModal({ intent, onClose, onSuccess }: Props): JSX.Element | null {
   const wallet = useWallet();
-  const [submitting, setSubmitting] = useState(false);
+  const [txStatus, setTxStatus] = useState<TxStatus>("idle");
   const [txHash, setTxHash] = useState<`0x${string}` | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copiedCalldata, setCopiedCalldata] = useState(false);
 
+  const busy = txStatus === "signing" || txStatus === "pending";
   const intentDataKey = intent ? `${intent.kind}:${intent.tx.to}:${intent.tx.data}:${intent.tx.value.toString()}` : null;
 
   useEffect(() => {
     setTxHash(null);
+    setTxStatus("idle");
     setError(null);
-    setSubmitting(false);
     setCopiedCalldata(false);
   }, [intentDataKey]);
 
   useEffect(() => {
     if (!intent) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !submitting) onClose();
+      if (event.key === "Escape" && !busy) onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [intent, submitting, onClose]);
+  }, [intent, busy, onClose]);
 
   if (!intent) return null;
 
@@ -59,16 +62,25 @@ export function ReviewCalldataModal({ intent, onClose, onSuccess }: Props): JSX.
       await wallet.connect();
       return;
     }
-    setSubmitting(true);
+    setTxHash(null);
+    setTxStatus("signing");
     try {
       const hash = await wallet.sendIntent(intent);
       setTxHash(hash);
-      await wallet.waitForReceipt(hash);
-      onSuccess?.(hash);
+      setTxStatus("pending");
+      const receiptResult = await wallet.waitForReceipt(hash);
+      if (receiptResult === "confirmed") {
+        setTxStatus("confirmed");
+        onSuccess?.(hash);
+      } else if (receiptResult === "reverted") {
+        setTxStatus("reverted");
+        setError("Transaction reverted on-chain. Inspect details on Elysium Explorer.");
+      } else {
+        setTxStatus("timeout");
+      }
     } catch (err) {
+      setTxStatus("idle");
       setError(err instanceof Error ? err.message : "Transaction rejected");
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -78,7 +90,7 @@ export function ReviewCalldataModal({ intent, onClose, onSuccess }: Props): JSX.
       aria-modal="true"
       aria-label={intent.review.summary}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !submitting) onClose();
+        if (e.target === e.currentTarget && !busy) onClose();
       }}
       style={{
         position: "fixed",
@@ -108,7 +120,7 @@ export function ReviewCalldataModal({ intent, onClose, onSuccess }: Props): JSX.
           <div style={{ display: "grid", gap: "6px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <span className="live-dot" />
-              <span className="eyebrow">REVIEW ≡ CALLDATA · ELYSIUM {intent.tx.chainId}</span>
+              <span className="eyebrow">TRANSACTION REVIEW · ELYSIUM {intent.tx.chainId}</span>
             </div>
             <h3 style={{ fontSize: "20px", fontWeight: 700, letterSpacing: "-0.02em", color: "var(--text)" }}>
               {intent.review.summary}
@@ -118,7 +130,7 @@ export function ReviewCalldataModal({ intent, onClose, onSuccess }: Props): JSX.
             type="button"
             aria-label="Close review modal"
             onClick={onClose}
-            disabled={submitting}
+            disabled={busy}
             className="btn-subtle"
             style={{ padding: "6px 10px", fontSize: "15px", lineHeight: 1 }}
           >
@@ -275,7 +287,42 @@ export function ReviewCalldataModal({ intent, onClose, onSuccess }: Props): JSX.
           </div>
         )}
 
-        {error && (
+        {txStatus === "reverted" && txHash ? (
+          <div
+            style={{
+              color: "var(--down)",
+              fontSize: "12.5px",
+              background: "var(--down-dim)",
+              border: "1px solid rgba(251, 113, 133, 0.35)",
+              padding: "12px 14px",
+              borderRadius: "10px",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <span style={{ wordBreak: "break-word" }}>
+              {error ?? "Transaction reverted on-chain. Inspect details on Elysium Explorer."}
+            </span>
+            <a
+              href={`${EXPLORER_TX_BASE}/${txHash}`}
+              target="_blank"
+              rel="noreferrer"
+              className="mono"
+              style={{
+                color: "var(--down)",
+                fontWeight: 700,
+                fontSize: "12px",
+                textDecoration: "underline",
+                textUnderlineOffset: "3px",
+              }}
+            >
+              Inspect Tx ↗
+            </a>
+          </div>
+        ) : error ? (
           <div
             style={{
               color: "var(--down)",
@@ -289,9 +336,86 @@ export function ReviewCalldataModal({ intent, onClose, onSuccess }: Props): JSX.
           >
             {error}
           </div>
+        ) : null}
+
+        {txHash && txStatus === "pending" && (
+          <div
+            style={{
+              color: "var(--warn)",
+              fontSize: "13px",
+              background: "var(--warn-dim)",
+              border: "1px solid rgba(251, 191, 36, 0.35)",
+              padding: "12px 14px",
+              borderRadius: "10px",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <span className="live-dot" style={{ background: "var(--warn)", boxShadow: "0 0 8px var(--warn)" }} />
+              <span>
+                Confirming on Elysium… <strong className="mono">{truncateHash(txHash)}</strong>
+              </span>
+            </div>
+            <a
+              href={`${EXPLORER_TX_BASE}/${txHash}`}
+              target="_blank"
+              rel="noreferrer"
+              className="mono"
+              style={{
+                color: "var(--warn)",
+                fontWeight: 700,
+                fontSize: "12px",
+                textDecoration: "underline",
+                textUnderlineOffset: "3px",
+              }}
+            >
+              View on Explorer ↗
+            </a>
+          </div>
         )}
 
-        {txHash && (
+        {txHash && txStatus === "timeout" && (
+          <div
+            style={{
+              color: "var(--warn)",
+              fontSize: "13px",
+              background: "var(--warn-dim)",
+              border: "1px solid rgba(251, 191, 36, 0.35)",
+              padding: "12px 14px",
+              borderRadius: "10px",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <span>
+              Submitted — check Explorer for final status (<strong className="mono">{truncateHash(txHash)}</strong>)
+            </span>
+            <a
+              href={`${EXPLORER_TX_BASE}/${txHash}`}
+              target="_blank"
+              rel="noreferrer"
+              className="mono"
+              style={{
+                color: "var(--volt)",
+                fontWeight: 700,
+                fontSize: "12px",
+                textDecoration: "underline",
+                textUnderlineOffset: "3px",
+              }}
+            >
+              View on Explorer ↗
+            </a>
+          </div>
+        )}
+
+        {txHash && txStatus === "confirmed" && (
           <div
             style={{
               color: "var(--up)",
@@ -332,19 +456,23 @@ export function ReviewCalldataModal({ intent, onClose, onSuccess }: Props): JSX.
         )}
 
         <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end", paddingTop: "2px" }}>
-          <button type="button" onClick={onClose} disabled={submitting} className="btn-ghost">
+          <button type="button" onClick={onClose} disabled={busy} className="btn-ghost">
             Close
           </button>
-          <button type="button" disabled={submitting} onClick={() => void handleSign()} className="btn-volt">
+          <button type="button" disabled={busy} onClick={() => void handleSign()} className="btn-volt">
             {!wallet.address
               ? wallet.connecting
                 ? "Connecting…"
                 : "Connect Wallet"
-              : submitting
-                ? "Signing on Elysium…"
-                : txHash
-                  ? "Sign Again"
-                  : "Confirm & Sign"}
+              : txStatus === "signing"
+                ? "Signing in Wallet…"
+                : txStatus === "pending"
+                  ? "Confirming on Elysium…"
+                  : txStatus === "confirmed"
+                    ? "Sign Again"
+                    : txStatus === "reverted"
+                      ? "Retry Transaction"
+                      : "Confirm & Sign"}
           </button>
         </div>
       </div>

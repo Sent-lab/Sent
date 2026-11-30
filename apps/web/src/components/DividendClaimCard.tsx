@@ -15,6 +15,7 @@ import {
   buildClaimDividendsIntent,
   buildFlushVaultIntent,
   buildLockFeeIntent,
+  buildLowerFeeIntent,
   type TransactionIntent,
 } from "@sent/sdk";
 import type { AppConfig, MarketView } from "../lib/api.ts";
@@ -26,11 +27,29 @@ interface Props {
   readonly config: AppConfig;
 }
 
+/** Pure BigInt string-slicing formatter: preserves full precision and never renders non-zero dust as 0.000000. */
+function formatPreciseBalance(amount: bigint, decimals: number, symbol: string): string {
+  if (amount === 0n) return `0.000000 ${symbol}`;
+  const raw = formatUnits(amount, decimals);
+  const [whole = "0", frac = ""] = raw.split(".");
+  const sixFrac = frac.padEnd(6, "0").slice(0, 6);
+  if (whole === "0" && sixFrac === "000000") {
+    return `< 0.000001 ${symbol}`;
+  }
+  const groupedWhole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${groupedWhole}.${sixFrac} ${symbol}`;
+}
+
 export function DividendClaimCard({ market, config }: Props): JSX.Element | null {
   const wallet = useWallet();
   const [pendingDiv, setPendingDiv] = useState<bigint>(0n);
   const [claimableCreator, setClaimableCreator] = useState<bigint>(0n);
   const [intent, setIntent] = useState<TransactionIntent | null>(null);
+  const currentTaxPct = market.creatorFeePips / 10_000;
+  const [lowerTaxInput, setLowerTaxInput] = useState<string>(() =>
+    Math.max(0, Number((currentTaxPct - 1).toFixed(2))).toString(),
+  );
+  const [lowerTaxError, setLowerTaxError] = useState<string | null>(null);
 
   const rewardMeta = findCuratedAsset(market.rewardToken);
   const rewardDec = rewardMeta?.decimals ?? market.quoteDecimals;
@@ -84,12 +103,56 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
 
   const vaultAddress = market.vault;
   const isCreator = wallet.address?.toLowerCase() === market.creator.toLowerCase();
-  const divFormatted = `${Number(formatUnits(pendingDiv, rewardDec)).toFixed(6)} ${market.rewardSymbol}`;
-  const creatorFormatted = `${Number(formatUnits(claimableCreator, market.quoteDecimals)).toFixed(6)} ${market.quoteSymbol}`;
+  const needsSwap =
+    market.buybackBurnBps > 0 ||
+    (market.holderBps > 0 && market.rewardToken.toLowerCase() !== market.quote.toLowerCase());
+  const canFlush = isCreator || !needsSwap;
+  const canLowerTax = isCreator && Boolean(config.contracts.hook) && !market.feeLocked && market.creatorFeePips > 0;
+
+  const divFormatted = formatPreciseBalance(pendingDiv, rewardDec, market.rewardSymbol);
+  const creatorFormatted = formatPreciseBalance(claimableCreator, market.quoteDecimals, market.quoteSymbol);
 
   const creatorPct = market.creatorBps / 100;
   const burnPct = market.buybackBurnBps / 100;
   const holderPct = market.holderBps / 100;
+
+  const handleFlush = () => {
+    setIntent(
+      buildFlushVaultIntent({
+        chainId: config.chainId,
+        vault: vaultAddress,
+        minBuybackOut: market.buybackBurnBps > 0 ? 1n : 0n,
+        minRewardOut:
+          market.holderBps > 0 && market.rewardToken.toLowerCase() !== market.quote.toLowerCase()
+            ? 1n
+            : 0n,
+      }),
+    );
+  };
+
+  const handleLowerTax = () => {
+    setLowerTaxError(null);
+    if (!config.contracts.hook) return;
+    const trimmed = lowerTaxInput.trim();
+    if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) {
+      setLowerTaxError("Enter a valid percentage (max 2 decimals).");
+      return;
+    }
+    const nextPct = Number(trimmed);
+    const newFeePips = Math.round(nextPct * 10_000);
+    if (newFeePips < 0 || newFeePips >= market.creatorFeePips) {
+      setLowerTaxError(`Must be below current ${currentTaxPct.toFixed(2)}% tax.`);
+      return;
+    }
+    setIntent(
+      buildLowerFeeIntent({
+        chainId: config.chainId,
+        hook: config.contracts.hook,
+        poolId: market.poolId,
+        newFeePips,
+      }),
+    );
+  };
 
   return (
     <section
@@ -263,19 +326,19 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
         </div>
       )}
 
-      {/* Creator Operations Footer */}
-      {isCreator && config.contracts.hook && (
+      {/* Creator & Permissionless Vault Operations Footer */}
+      {(canFlush || (isCreator && config.contracts.hook)) && (
         <div
           style={{
             display: "grid",
-            gap: "8px",
+            gap: "10px",
             borderTop: "1px solid var(--border)",
             paddingTop: "12px",
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
             <span className="mono" style={{ fontSize: "10.5px", color: "var(--text-dim)", letterSpacing: "0.08em" }}>
-              CREATOR OPERATIONS
+              {isCreator ? "CREATOR OPERATIONS" : "VAULT OPERATIONS · PERMISSIONLESS"}
             </span>
             {market.feeLocked && (
               <span className="pill-up" style={{ padding: "2px 8px", fontSize: "10px" }}>
@@ -283,28 +346,70 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
               </span>
             )}
           </div>
+
+          {canLowerTax && (
+            <div style={{ display: "grid", gap: "6px" }}>
+              <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                <div style={{ position: "relative", flex: 1 }}>
+                  <input
+                    aria-label="New lower tax percentage"
+                    value={lowerTaxInput}
+                    onChange={(e) => {
+                      setLowerTaxInput(e.target.value);
+                      setLowerTaxError(null);
+                    }}
+                    inputMode="decimal"
+                    placeholder="0"
+                    className="input-luxury mono num"
+                    style={{ padding: "8px 28px 8px 10px", fontSize: "12.5px" }}
+                  />
+                  <span
+                    className="mono"
+                    style={{
+                      position: "absolute",
+                      right: "10px",
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      fontSize: "11.5px",
+                      color: "var(--text-dim)",
+                      pointerEvents: "none",
+                    }}
+                  >
+                    %
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLowerTax}
+                  className="btn-subtle"
+                  style={{
+                    padding: "8px 12px",
+                    borderColor: "var(--volt-border)",
+                    color: "var(--volt)",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  Lower Tax
+                </button>
+              </div>
+              {lowerTaxError && (
+                <span style={{ fontSize: "11.5px", color: "var(--down)" }}>{lowerTaxError}</span>
+              )}
+            </div>
+          )}
+
           <div style={{ display: "flex", gap: "8px" }}>
-            <button
-              type="button"
-              onClick={() =>
-                setIntent(
-                  buildFlushVaultIntent({
-                    chainId: config.chainId,
-                    vault: vaultAddress,
-                    minBuybackOut: market.buybackBurnBps > 0 ? 1n : 0n,
-                    minRewardOut:
-                      market.holderBps > 0 && market.rewardToken.toLowerCase() !== market.quote.toLowerCase()
-                        ? 1n
-                        : 0n,
-                  }),
-                )
-              }
-              className="btn-subtle"
-              style={{ flex: 1, padding: "9px 12px" }}
-            >
-              Flush Vault Now
-            </button>
-            {!market.feeLocked && (
+            {canFlush && (
+              <button
+                type="button"
+                onClick={handleFlush}
+                className="btn-subtle"
+                style={{ flex: 1, padding: "9px 12px" }}
+              >
+                Flush Vault Now
+              </button>
+            )}
+            {isCreator && config.contracts.hook && !market.feeLocked && (
               <button
                 type="button"
                 onClick={() =>

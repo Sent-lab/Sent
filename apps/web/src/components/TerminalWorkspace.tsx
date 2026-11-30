@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import { formatUnits } from "viem";
 import { findCuratedAsset } from "@sent/config";
@@ -106,6 +106,7 @@ export function TerminalWorkspace({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nowSec, setNowSec] = useState<number | null>(null);
   const [avatarFailed, setAvatarFailed] = useState<boolean>(false);
+  const reqIdRef = useRef(0);
 
   const tokenMeta = useMemo(() => parseTokenMetadata(market.metadataUri), [market.metadataUri]);
   const showAvatarImg = Boolean(tokenMeta.image) && !avatarFailed;
@@ -120,11 +121,16 @@ export function TerminalWorkspace({
 
   const handleIntervalChange = useCallback(
     (nextSeconds: number) => {
+      const reqId = ++reqIdRef.current;
       setIntervalSeconds(nextSeconds);
       setChartLoading(true);
       void getCandles(market.poolId, nextSeconds, 200)
-        .then((next) => setCandles(next))
-        .finally(() => setChartLoading(false));
+        .then((next) => {
+          if (reqId === reqIdRef.current) setCandles(next);
+        })
+        .finally(() => {
+          if (reqId === reqIdRef.current) setChartLoading(false);
+        });
     },
     [market.poolId],
   );
@@ -137,30 +143,95 @@ export function TerminalWorkspace({
     const targetToken = market.token.toLowerCase();
 
     for (const msg of live.messages) {
-      if (msg.type !== "trade") continue;
-      const m = msg.market.toLowerCase();
+      if (!msg || msg.type !== "trade") continue;
+      const raw = msg as unknown as Record<string, unknown>;
+      const rawMarket =
+        typeof raw.market === "string"
+          ? raw.market
+          : typeof raw.poolId === "string"
+            ? raw.poolId
+            : "";
+      if (!rawMarket) continue;
+      const m = rawMarket.toLowerCase();
       if (m !== targetPool && m !== targetToken) continue;
-      const hashLower = msg.txHash.toLowerCase();
+
+      const rawHash =
+        typeof raw.txHash === "string"
+          ? raw.txHash
+          : typeof raw.hash === "string"
+            ? raw.hash
+            : "";
+      if (!rawHash) continue;
+      const hashLower = rawHash.toLowerCase();
       if (seenHashes.has(hashLower)) continue;
       seenHashes.add(hashLower);
 
-      const txHash = (msg.txHash.startsWith("0x") ? msg.txHash : `0x${msg.txHash}`) as `0x${string}`;
-      const sender = (msg.trader.startsWith("0x") ? msg.trader : `0x${msg.trader}`) as `0x${string}`;
+      const rawTrader =
+        typeof raw.trader === "string"
+          ? raw.trader
+          : typeof raw.sender === "string"
+            ? raw.sender
+            : "0x0000000000000000000000000000000000000000";
+
+      const txHash = (rawHash.startsWith("0x") ? rawHash : `0x${rawHash}`) as `0x${string}`;
+      const sender = (rawTrader.startsWith("0x") ? rawTrader : `0x${rawTrader}`) as `0x${string}`;
+      const rawSide = typeof raw.side === "string" ? raw.side.toUpperCase() : "BUY";
+      const side: "BUY" | "SELL" = rawSide === "SELL" ? "SELL" : "BUY";
+      const quoteAmount =
+        typeof raw.quoteAmount === "string"
+          ? raw.quoteAmount
+          : typeof raw.notional === "string"
+            ? raw.notional
+            : "0";
+      const tokenAmount =
+        typeof raw.tokenAmount === "string"
+          ? raw.tokenAmount
+          : typeof raw.tokens === "string"
+            ? raw.tokens
+            : "0";
+      const protocolFee =
+        typeof raw.protocolFee === "string"
+          ? raw.protocolFee
+          : typeof raw.platformFee === "string"
+            ? raw.platformFee
+            : "0";
+      const vaultFee =
+        typeof raw.vaultFee === "string"
+          ? raw.vaultFee
+          : typeof raw.creatorFee === "string"
+            ? raw.creatorFee
+            : "0";
+      const priceWad =
+        typeof raw.priceWad === "string"
+          ? raw.priceWad
+          : typeof raw.priceAfter === "string"
+            ? raw.priceAfter
+            : "0";
+      const blockNumber =
+        typeof raw.blockNumber === "string"
+          ? raw.blockNumber
+          : typeof raw.blockNumber === "number"
+            ? String(raw.blockNumber)
+            : "0";
+      const timestamp =
+        typeof raw.timestamp === "number" && Number.isFinite(raw.timestamp)
+          ? raw.timestamp
+          : Math.floor(Date.now() / 1000);
 
       liveTrades.push({
-        blockNumber: msg.blockNumber,
+        blockNumber,
         logIndex: liveTrades.length,
         txHash,
         poolId: market.poolId,
         sender,
-        side: msg.side,
-        quoteAmount: msg.notional,
-        tokenAmount: msg.tokens,
-        protocolFee: msg.platformFee,
-        vaultFee: msg.creatorFee,
+        side,
+        quoteAmount,
+        tokenAmount,
+        protocolFee,
+        vaultFee,
         tickAfter: market.currentTick,
-        priceWad: msg.priceAfter,
-        timestamp: msg.timestamp,
+        priceWad,
+        timestamp,
       });
     }
 
@@ -192,14 +263,15 @@ export function TerminalWorkspace({
     return "RECONNECTING";
   }, [live.freshness, live.connection]);
 
-  // Anti-sniper live countdown state
+  // Anti-sniper live countdown state (extra fee above base protocol + creator fee)
   const antiSniperEndSec = market.launchedAt + market.earlyBuyFeeWindow;
   const antiSniperRemaining =
     market.earlyBuyFeeWindow > 0 && nowSec !== null ? Math.max(0, antiSniperEndSec - nowSec) : 0;
   const antiSniperActive = antiSniperRemaining > 0;
+  const extraSniperPips = Math.max(0, market.earlyBuyFeeStartPips - market.protocolFeePips - market.creatorFeePips);
   const currentSniperPct =
     antiSniperActive && market.earlyBuyFeeWindow > 0
-      ? ((market.earlyBuyFeeStartPips / 10_000) * antiSniperRemaining) / market.earlyBuyFeeWindow
+      ? ((extraSniperPips / 10_000) * antiSniperRemaining) / market.earlyBuyFeeWindow
       : 0;
 
   const progressPct = Math.max(0, Math.min(100, market.graduationProgressBps / 100));
@@ -419,7 +491,7 @@ export function TerminalWorkspace({
       >
         <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
           <span className="pill-up mono" style={{ fontSize: "10.5px" }}>
-            ✓ PERMANENT V4 LP LOCK (beforeRemoveLiquidity REVERTS)
+            ✓ LP Locked Permanently
           </span>
           <span className="pill mono" style={{ fontSize: "10.5px", color: "var(--text-secondary)" }}>
             ✓ ZERO TRANSFER TAX
@@ -475,7 +547,7 @@ export function TerminalWorkspace({
           }}
         >
           <span style={{ fontWeight: 700, color: market.graduated ? "var(--up)" : "var(--text)" }}>
-            {market.graduated ? "V4 Pool Graduated · Full-Range Liquidity Active" : "V4 Bonding Curve Graduation Progress"}
+            {market.graduated ? "Graduation Milestone Reached · V4 Pool Active" : "Graduation Milestone"}
           </span>
           <div className="mono num" style={{ display: "flex", alignItems: "center", gap: "12px", fontSize: "11.5px" }}>
             <span style={{ color: "var(--text-dim)" }}>
@@ -511,7 +583,7 @@ export function TerminalWorkspace({
                 </span>
               </div>
               <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
-                Venue: <strong style={{ color: "var(--text-secondary)" }}>{market.graduated ? "Pool" : "Curve"}</strong>
+                <strong style={{ color: "var(--text-secondary)" }}>V4 Pool</strong>
               </span>
             </div>
 
@@ -601,7 +673,7 @@ export function TerminalWorkspace({
                     <th>QUOTE AMOUNT ({market.quoteSymbol})</th>
                     <th>TOKEN AMOUNT ({market.symbol})</th>
                     <th>FEE ({market.quoteSymbol})</th>
-                    <th>TRADER</th>
+                    <th title="Swap executor or router contract emitted by V4 PoolManager">EXECUTOR</th>
                     <th style={{ textAlign: "right" }}>TX</th>
                   </tr>
                 </thead>
@@ -628,12 +700,16 @@ export function TerminalWorkspace({
                       const tokenFormatted = Number(
                         formatUnits(safeBigInt(s.tokenAmount), 18),
                       ).toLocaleString("en-US", { maximumFractionDigits: 0 });
-                      const feeFormatted = Number(
-                        formatUnits(totalFeeWei, market.quoteDecimals),
-                      ).toLocaleString("en-US", {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 5,
-                      });
+                      const feeNum = Number(formatUnits(totalFeeWei, market.quoteDecimals));
+                      const feeFormatted =
+                        totalFeeWei === 0n
+                          ? "0"
+                          : feeNum > 0 && feeNum < 0.0001
+                            ? "<0.0001"
+                            : feeNum.toLocaleString("en-US", {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 5,
+                              });
 
                       return (
                         <tr key={`${s.txHash}-${s.blockNumber}-${s.logIndex}`}>

@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { cache } from "react";
 import type { JSX } from "react";
 import { getCandles, getConfig, getMarket, getSwaps } from "../../../lib/api.ts";
 import { TerminalWorkspace } from "../../../components/TerminalWorkspace.tsx";
 
 export const dynamic = "force-dynamic";
+
+const getCachedMarket = cache((address: string) => getMarket(address));
 
 export async function generateMetadata({
   params,
@@ -12,7 +15,7 @@ export async function generateMetadata({
   params: Promise<{ address: string }>;
 }): Promise<Metadata> {
   const { address } = await params;
-  const market = await getMarket(address);
+  const market = await getCachedMarket(address);
   return { title: market ? `$${market.symbol} (${market.name})` : "Token Terminal" };
 }
 
@@ -22,13 +25,13 @@ export default async function TokenTerminalPage({
   params: Promise<{ address: string }>;
 }): Promise<JSX.Element> {
   const { address } = await params;
-  const [config, market] = await Promise.all([getConfig(), getMarket(address)]);
+  const [config, market] = await Promise.all([getConfig(), getCachedMarket(address)]);
 
   if (!market) {
     return (
       <div data-mode="trading">
-        <div className="container-wide" style={{ paddingTop: "72px", paddingBottom: "72px", display: "grid", placeItems: "center" }}>
-          <div className="glass-card" style={{ maxWidth: "480px", width: "100%", padding: "32px", textAlign: "center", display: "grid", gap: "14px" }}>
+        <div className="container-wide" style={{ paddingTop: "40px", paddingBottom: "40px", display: "grid", placeItems: "center" }}>
+          <div className="glass-card" style={{ maxWidth: "480px", width: "100%", padding: "28px", textAlign: "center", display: "grid", gap: "12px" }}>
             <span className="eyebrow">ELYSIUM {config.chainId} · MARKET NOT FOUND</span>
             <h1 className="section-title">No Uniswap V4 Pool Indexed</h1>
             <p className="mono" style={{ color: "var(--text-dim)", fontSize: "12.5px", wordBreak: "break-all" }}>
@@ -56,6 +59,7 @@ export default async function TokenTerminalPage({
   return (
     <div data-mode="trading">
       <TerminalWorkspace
+        key={market.poolId}
         config={config}
         market={market}
         initialSwaps={swaps}

@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, JSX, KeyboardEvent } from "react";
-import { padHex, parseUnits, stringToHex } from "viem";
+import { parseUnits, stringToHex } from "viem";
 import {
   CURATED_QUOTES_99901,
   NATIVE_HYPE_ADDRESS,
@@ -11,6 +12,7 @@ import {
 } from "@sent/config";
 import { buildApproveIntent, buildLaunchIntent, type TransactionIntent } from "@sent/sdk";
 import { fallbackAppConfig, type AppConfig } from "../lib/api.ts";
+import { truncateHash } from "../lib/format.ts";
 import { encodeTokenMetadata } from "../lib/metadata.ts";
 import { useWallet } from "../lib/wallet.ts";
 import { ReviewCalldataModal } from "./ReviewCalldataModal.tsx";
@@ -18,6 +20,58 @@ import { ReviewCalldataModal } from "./ReviewCalldataModal.tsx";
 interface Props {
   readonly config?: AppConfig;
   readonly initialPreset?: string;
+  readonly initialReward?: string;
+}
+
+const EXPLORER_TX_BASE = "https://elysium.kinetiq.xyz/explorer/tx";
+const UTF8_ENCODER = new TextEncoder();
+
+function utf8ByteLength(value: string): number {
+  return UTF8_ENCODER.encode(value).length;
+}
+
+function clampUtf8Bytes(value: string, maxBytes: number): string {
+  if (utf8ByteLength(value) <= maxBytes) return value;
+  let out = "";
+  for (const ch of value) {
+    if (utf8ByteLength(out + ch) > maxBytes) break;
+    out += ch;
+  }
+  return out;
+}
+
+function getAllowedRewards(quote: CuratedQuoteAsset): readonly CuratedQuoteAsset[] {
+  if (quote.address.toLowerCase() === NATIVE_HYPE_ADDRESS) {
+    return STOCK_REWARDS_99901;
+  }
+  if (quote.dividendRewardEnabled) {
+    const hypeAsset = CURATED_QUOTES_99901.find((a) => a.native) ?? CURATED_QUOTES_99901[0]!;
+    return [quote, hypeAsset];
+  }
+  return [quote];
+}
+
+function parseDevBuyAmount(
+  raw: string,
+  decimals: number,
+  symbol: string,
+): { readonly ok: true; readonly value: bigint } | { readonly ok: false; readonly error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: 0n };
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+    return { ok: false, error: "Initial Dev Buy must be a non-negative number." };
+  }
+  const dotIdx = trimmed.indexOf(".");
+  if (dotIdx !== -1 && trimmed.length - dotIdx - 1 > decimals) {
+    return { ok: false, error: `${symbol} supports at most ${decimals} decimal places.` };
+  }
+  try {
+    const wei = parseUnits(trimmed, decimals);
+    if (wei < 0n) return { ok: false, error: "Initial Dev Buy cannot be negative." };
+    return { ok: true, value: wei };
+  } catch {
+    return { ok: false, error: "Invalid Initial Dev Buy amount." };
+  }
 }
 
 type RewardStyleId = "stock_dividend" | "deflationary" | "creator_focus" | "fair_launch";
@@ -78,7 +132,6 @@ const REWARD_STYLES: readonly RewardStyleOption[] = [
   },
 ] as const;
 
-const TAX_PRESET_CHIPS = [0, 1, 3, 5, 10] as const;
 const ANTI_SNIPER_WINDOWS = [
   { minutes: 0, label: "Off" },
   { minutes: 5, label: "5m" },
@@ -108,8 +161,12 @@ interface BootConfig {
   readonly openAdvanced: boolean;
 }
 
-function resolveBootConfig(initialPreset?: string): BootConfig {
+function resolveBootConfig(initialPreset?: string, initialReward?: string): BootConfig {
   const normalized = initialPreset?.trim().toLowerCase();
+  const matchedReward = initialReward
+    ? STOCK_REWARDS_99901.find((r) => r.symbol.toLowerCase() === initialReward.trim().toLowerCase())?.symbol
+    : undefined;
+
   if (normalized === "antisniper") {
     return {
       styleId: "stock_dividend",
@@ -119,7 +176,7 @@ function resolveBootConfig(initialPreset?: string): BootConfig {
       creatorPct: 20,
       burnPct: 30,
       holderPct: 50,
-      rewardSymbol: "wSPYx",
+      rewardSymbol: matchedReward ?? "wSPYx",
       openAdvanced: true,
     };
   }
@@ -132,7 +189,7 @@ function resolveBootConfig(initialPreset?: string): BootConfig {
     creatorPct: matched.creatorPct,
     burnPct: matched.burnPct,
     holderPct: matched.holderPct,
-    rewardSymbol: matched.rewardSymbol,
+    rewardSymbol: matchedReward ?? matched.rewardSymbol,
     openAdvanced: false,
   };
 }
@@ -164,9 +221,8 @@ function tickerInitials(symbol: string): string {
 }
 
 function devBuyChipsForQuote(asset: CuratedQuoteAsset): readonly string[] {
-  if (asset.native) return ["0", "0.1", "0.5", "1", "5"];
-  if (asset.kind === "stable") return ["0", "10", "50", "100", "500"];
-  return ["0", "0.1", "0.5", "1", "5"];
+  if (asset.kind === "stable") return ["0", "10", "50", "100"];
+  return ["0", "0.1", "0.5", "1"];
 }
 
 function normalizeSocialUrl(raw: string, kind: "x" | "website" | "telegram"): string {
@@ -244,10 +300,10 @@ async function compressTokenPhoto(file: File): Promise<string> {
   }
 }
 
-export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element {
+export function LaunchStudioForm({ config, initialPreset, initialReward }: Props): JSX.Element {
   const appConfig = config ?? fallbackAppConfig();
   const wallet = useWallet();
-  const boot = useMemo(() => resolveBootConfig(initialPreset), [initialPreset]);
+  const boot = useMemo(() => resolveBootConfig(initialPreset, initialReward), [initialPreset, initialReward]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Step 1: Token Details
@@ -285,6 +341,7 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
   const [devBuy, setDevBuy] = useState("0");
   const [intent, setIntent] = useState<TransactionIntent | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [launchSuccessHash, setLaunchSuccessHash] = useState<`0x${string}` | null>(null);
 
   const selectedQuote = useMemo(
     () =>
@@ -292,14 +349,20 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
       CURATED_QUOTES_99901[0]!,
     [quoteAddr],
   );
+  const allowedRewards = useMemo(() => getAllowedRewards(selectedQuote), [selectedQuote]);
   const selectedReward = useMemo(
     () =>
-      CURATED_QUOTES_99901.find((q) => q.address.toLowerCase() === rewardAddr.toLowerCase()) ?? selectedQuote,
-    [rewardAddr, selectedQuote],
+      allowedRewards.find((r) => r.address.toLowerCase() === rewardAddr.toLowerCase()) ??
+      allowedRewards[0] ??
+      selectedQuote,
+    [allowedRewards, rewardAddr, selectedQuote],
   );
 
   const splitSum = creatorPct + burnPct + holderPct;
   const needsVault = taxPct > 0 || antiSniperMin > 0;
+  const minEarlyBuyPct = Math.max(10, Math.ceil(taxPct + 1));
+  const effectiveAntiSniperStartPct = Math.max(antiSniperStartPct, minEarlyBuyPct);
+  const saltBytes = utf8ByteLength(saltText);
 
   // Resolved image (uploaded file takes precedence over optional pasted URL)
   const resolvedImage = useMemo(() => {
@@ -372,9 +435,34 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
     setPhotoError(null);
   };
 
+  const handleSelectQuote = (nextAddr: `0x${string}`) => {
+    setQuoteAddr(nextAddr);
+    const nextQuote =
+      CURATED_QUOTES_99901.find((q) => q.address.toLowerCase() === nextAddr.toLowerCase()) ??
+      CURATED_QUOTES_99901[0]!;
+    const nextAllowed = getAllowedRewards(nextQuote);
+    if (!nextAllowed.some((r) => r.address.toLowerCase() === rewardAddr.toLowerCase())) {
+      setRewardAddr(nextAllowed[0]!.address);
+    }
+    setFormError(null);
+  };
+
+  const updateTaxPct = (next: number) => {
+    setActiveStyle(null);
+    setTaxPct(next);
+    const nextMinEarly = Math.max(10, Math.ceil(next + 1));
+    setAntiSniperStartPct((prev) => Math.max(prev, nextMinEarly));
+    if (next > 0 && splitSum === 0) {
+      setCreatorPct(20);
+      setBurnPct(30);
+      setHolderPct(50);
+    }
+  };
+
   const applyRewardStyle = (style: RewardStyleOption) => {
     setActiveStyle(style.id);
     setTaxPct(style.taxPct);
+    setAntiSniperStartPct((prev) => Math.max(prev, Math.max(10, Math.ceil(style.taxPct + 1))));
     setCreatorPct(style.creatorPct);
     setBurnPct(style.burnPct);
     setHolderPct(style.holderPct);
@@ -382,7 +470,9 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
       setAntiSniperMin(0);
     }
     if (style.holderPct > 0) {
-      setRewardAddr(resolveRewardAddress(style.rewardSymbol));
+      const preferred = resolveRewardAddress(style.rewardSymbol);
+      const valid = allowedRewards.some((r) => r.address.toLowerCase() === preferred.toLowerCase());
+      setRewardAddr(valid ? preferred : allowedRewards[0]!.address);
     }
     setFormError(null);
   };
@@ -418,16 +508,31 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
       setFormError(`Vault split must total 100% (currently ${splitSum}%).`);
       return;
     }
+    if (
+      needsVault &&
+      holderPct > 0 &&
+      !allowedRewards.some((r) => r.address.toLowerCase() === selectedReward.address.toLowerCase())
+    ) {
+      setFormError(
+        `No direct V4 reward route from ${selectedQuote.symbol} to ${selectedReward.symbol}. Pick an enabled reward asset.`,
+      );
+      return;
+    }
     if (!wallet.address && needsVault && creatorPct > 0) {
       setFormError("Connect your wallet so your address can receive Creator fees.");
       return;
     }
 
-    let devBuyWei = 0n;
-    try {
-      devBuyWei = devBuy.trim() ? parseUnits(devBuy.trim(), selectedQuote.decimals) : 0n;
-    } catch {
-      setFormError("Invalid Initial Dev Buy amount.");
+    const parsedBuy = parseDevBuyAmount(devBuy, selectedQuote.decimals, selectedQuote.symbol);
+    if (!parsedBuy.ok) {
+      setFormError(parsedBuy.error);
+      return;
+    }
+    const devBuyWei = parsedBuy.value;
+
+    const clampedSalt = clampUtf8Bytes(saltText.trim() || "SENT", 32);
+    if (utf8ByteLength(clampedSalt) > 32) {
+      setFormError("Salt tag must be 32 UTF-8 bytes or fewer.");
       return;
     }
 
@@ -439,7 +544,7 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
       telegram: normalizeSocialUrl(telegram, "telegram"),
     });
 
-    const saltHex = padHex(stringToHex((saltText.trim() || "SENT").slice(0, 32), { size: 32 }), { size: 32 });
+    const saltHex = stringToHex(clampedSalt, { size: 32 });
     const built = buildLaunchIntent({
       chainId: appConfig.chainId,
       factory: appConfig.contracts.factory,
@@ -450,14 +555,14 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
       quoteSymbol: selectedQuote.symbol,
       salt: saltHex,
       creatorFeePips: Math.round(taxPct * 10_000),
-      earlyBuyFeeStartPips: antiSniperMin > 0 ? Math.round(antiSniperStartPct * 10_000) : 0,
+      earlyBuyFeeStartPips: antiSniperMin > 0 ? Math.round(effectiveAntiSniperStartPct * 10_000) : 0,
       earlyBuyFeeWindow: antiSniperMin * 60,
       creatorRecipients: needsVault && creatorPct > 0 && wallet.address ? [wallet.address] : [],
       creatorSharesBps: needsVault && creatorPct > 0 ? [creatorPct * 100] : [],
       buybackBurnBps: needsVault ? burnPct * 100 : 0,
       holderBps: needsVault ? holderPct * 100 : 0,
-      rewardToken: holderPct > 0 ? selectedReward.address : selectedQuote.address,
-      rewardSymbol: holderPct > 0 ? selectedReward.symbol : selectedQuote.symbol,
+      rewardToken: needsVault && holderPct > 0 ? selectedReward.address : selectedQuote.address,
+      rewardSymbol: needsVault && holderPct > 0 ? selectedReward.symbol : selectedQuote.symbol,
       devBuyQuoteAmount: devBuyWei,
       devBuyMinTokensOut: devBuyWei > 0n ? 1n : 0n,
     });
@@ -468,10 +573,15 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
   const previewSymbol = (symbol.trim() || "TOKEN").toUpperCase().slice(0, 12);
   const previewName = name.trim() || "Your Token Name";
   const previewInitials = tickerInitials(previewSymbol);
-  const devBuyNumeric = Number(devBuy.trim());
-  const hasDevBuy = Number.isFinite(devBuyNumeric) && devBuyNumeric > 0;
+  const parsedDevBuy = useMemo(
+    () => parseDevBuyAmount(devBuy, selectedQuote.decimals, selectedQuote.symbol),
+    [devBuy, selectedQuote.decimals, selectedQuote.symbol],
+  );
+  const devBuyWei = parsedDevBuy.ok ? parsedDevBuy.value : 0n;
+  const hasDevBuy = devBuyWei > 0n;
   const needsErc20Approve = !selectedQuote.native && hasDevBuy && Boolean(appConfig.contracts.factory);
   const devBuyChips = devBuyChipsForQuote(selectedQuote);
+  const invalidSplit = needsVault && splitSum !== 100;
 
   // Horizontal Vault Split Bar percentages
   const barTotal = splitSum > 0 ? splitSum : 100;
@@ -481,6 +591,42 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
 
   return (
     <div className="grid-studio">
+      <style>{`
+        .ls-quote-grid {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 8px;
+        }
+        .ls-reward-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 10px;
+        }
+        .ls-devbuy-grid {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 6px;
+        }
+        .ls-preview-aside {
+          position: sticky;
+          top: 88px;
+        }
+        @media (max-width: 1080px) {
+          .ls-preview-aside {
+            position: static;
+          }
+        }
+        @media (max-width: 600px) {
+          .ls-quote-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+        }
+        @media (max-width: 560px) {
+          .ls-reward-grid {
+            grid-template-columns: 1fr;
+          }
+        }
+      `}</style>
       {/* LEFT COLUMN: Simple 3-Step Form */}
       <div style={{ display: "grid", gap: "18px" }}>
         {/* STEP 1: Token Details */}
@@ -511,13 +657,14 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
               onDragEnter={handleDragOver}
               onDragLeave={handleDragLeave}
               className={isDragging ? "upload-dropzone upload-dropzone-active" : "upload-dropzone"}
+              style={{ padding: "14px 16px", gap: "14px" }}
             >
               {/* Thumbnail or Upload Icon */}
               <div
                 style={{
-                  width: "64px",
-                  height: "64px",
-                  borderRadius: "16px",
+                  width: "56px",
+                  height: "56px",
+                  borderRadius: "14px",
                   overflow: "hidden",
                   border: resolvedImage ? "1.5px solid var(--volt)" : "1px solid var(--border-strong)",
                   background: "radial-gradient(circle at 30% 25%, rgba(198, 246, 0, 0.14) 0%, #090c10 100%)",
@@ -535,8 +682,8 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
                   />
                 ) : (
                   <svg
-                    width="24"
-                    height="24"
+                    width="22"
+                    height="22"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="var(--volt)"
@@ -552,8 +699,17 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
                 )}
               </div>
 
-              <div style={{ flex: 1, minWidth: 0, display: "grid", gap: "4px" }}>
-                <div style={{ fontWeight: 700, fontSize: "14px", color: "var(--text)" }}>
+              <div style={{ flex: 1, minWidth: 0, display: "grid", gap: "3px" }}>
+                <div
+                  style={{
+                    fontWeight: 700,
+                    fontSize: "14px",
+                    color: "var(--text)",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
                   {isCompressing
                     ? "Optimizing token photo..."
                     : resolvedImage
@@ -570,38 +726,41 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
                   ) : resolvedImage ? (
                     <span>Using image URL · Click or drop a file to replace</span>
                   ) : (
-                    <span>Drag &amp; drop or click to pick a file (PNG, JPG, WebP, GIF)</span>
+                    <span>Drag &amp; drop PNG, JPG, WebP, or GIF</span>
                   )}
                 </div>
               </div>
 
-              {resolvedImage && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleRemovePhoto();
-                  }}
-                  className="btn-subtle"
-                  style={{
-                    padding: "6px 10px",
-                    fontSize: "11.5px",
-                    borderColor: "rgba(251, 113, 133, 0.35)",
-                    color: "var(--down)",
-                    flexShrink: 0,
-                  }}
-                >
-                  Remove photo
-                </button>
-              )}
+              <span
+                aria-hidden="true"
+                className="pill-volt"
+                style={{ padding: "6px 12px", fontSize: "11.5px", flexShrink: 0 }}
+              >
+                {resolvedImage ? "Replace" : "Choose File"}
+              </span>
             </div>
 
             {photoError && (
               <div style={{ fontSize: "12px", color: "var(--down)" }}>{photoError}</div>
             )}
 
-            {/* Optional subtle image URL toggle (hidden by default) */}
-            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            {/* Action links placed cleanly outside role="button" dropzone for valid A11y */}
+            <div style={{ display: "flex", justifyContent: resolvedImage ? "space-between" : "flex-end", alignItems: "center", gap: "12px" }}>
+              {resolvedImage && (
+                <button
+                  type="button"
+                  onClick={handleRemovePhoto}
+                  style={{
+                    fontSize: "11.5px",
+                    color: "var(--down)",
+                    fontWeight: 600,
+                    textDecoration: "underline",
+                    textUnderlineOffset: "3px",
+                  }}
+                >
+                  Remove photo
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowUrlToggle((prev) => !prev)}
@@ -637,6 +796,7 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
               <span>Token Name *</span>
               <input
                 value={name}
+                maxLength={40}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Elysium Ape"
                 className="input-luxury"
@@ -662,7 +822,8 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
                 </span>
                 <input
                   value={symbol}
-                  onChange={(e) => setSymbol(e.target.value.replace(/^\$+/, "").toUpperCase())}
+                  maxLength={12}
+                  onChange={(e) => setSymbol(e.target.value.replace(/^\$+/, "").toUpperCase().slice(0, 12))}
                   placeholder="EAPE"
                   className="input-luxury mono"
                   style={{ paddingLeft: "26px" }}
@@ -763,38 +924,43 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
             </span>
           </div>
 
-          {/* Quote Pair Pills */}
+          {/* Quote Pair Pills — 4+4 grid on desktop, 2x4 on mobile */}
           <div style={{ display: "grid", gap: "8px" }}>
             <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--text-secondary)" }}>Quote Pair</span>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+            <div className="ls-quote-grid">
               {CURATED_QUOTES_99901.map((q) => {
                 const active = q.address.toLowerCase() === quoteAddr.toLowerCase();
                 return (
                   <button
                     key={q.address}
                     type="button"
-                    onClick={() => setQuoteAddr(q.address)}
+                    onClick={() => handleSelectQuote(q.address)}
                     className="mono"
                     style={{
-                      padding: "8px 13px",
-                      borderRadius: "999px",
+                      padding: "9px 10px",
+                      borderRadius: "10px",
                       border: active ? "1px solid var(--volt)" : "1px solid var(--border-strong)",
                       background: active ? "var(--volt-dim)" : "rgba(5, 6, 7, 0.6)",
                       color: active ? "var(--volt)" : "var(--text)",
                       fontWeight: 700,
-                      fontSize: "12.5px",
-                      display: "inline-flex",
+                      fontSize: "12px",
+                      display: "flex",
                       alignItems: "center",
-                      gap: "6px",
+                      justifyContent: "space-between",
+                      gap: "5px",
+                      minWidth: 0,
                       transition: "all var(--dur-fast) var(--ease-out)",
                     }}
                   >
-                    <span>{q.symbol}</span>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {q.symbol}
+                    </span>
                     <span
                       style={{
-                        fontSize: "10px",
+                        fontSize: "9.5px",
                         fontWeight: 600,
                         color: active ? "var(--volt-glow)" : "var(--text-dim)",
+                        flexShrink: 0,
                       }}
                     >
                       {kindBadgeLabel(q)}
@@ -805,10 +971,10 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
             </div>
           </div>
 
-          {/* 4 Simple Reward Styles */}
+          {/* 4 Simple Reward Styles — clean 2x2 grid */}
           <div style={{ display: "grid", gap: "8px" }}>
             <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--text-secondary)" }}>Reward Style</span>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
+            <div className="ls-reward-grid">
               {REWARD_STYLES.map((styleOpt) => {
                 const selected = activeStyle === styleOpt.id;
                 return (
@@ -825,18 +991,30 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
                       gap: "5px",
                     }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "8px",
+                        flexWrap: "nowrap",
+                      }}
+                    >
                       <span
                         style={{
                           fontWeight: 700,
                           fontSize: "13.5px",
                           color: selected ? "var(--volt)" : "var(--text)",
+                          whiteSpace: "nowrap",
                         }}
                       >
                         {styleOpt.name}
                       </span>
                       {styleOpt.badge && (
-                        <span className="pill-volt" style={{ padding: "2px 7px", fontSize: "10px" }}>
+                        <span
+                          className="pill-volt"
+                          style={{ padding: "2px 7px", fontSize: "10px", flexShrink: 0, whiteSpace: "nowrap" }}
+                        >
                           {styleOpt.badge}
                         </span>
                       )}
@@ -855,15 +1033,15 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
             <div style={{ display: "grid", gap: "8px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
                 <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--volt)" }}>
-                  Reward Stock Paid to Holders
+                  Reward Asset Paid to Holders
                 </span>
                 <span className="pill-stock mono" style={{ padding: "2px 8px", fontSize: "10.5px" }}>
                   Pays {selectedReward.symbol}
                 </span>
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: "7px" }}>
-                {STOCK_REWARDS_99901.map((r) => {
-                  const active = r.address.toLowerCase() === rewardAddr.toLowerCase();
+                {allowedRewards.map((r) => {
+                  const active = r.address.toLowerCase() === selectedReward.address.toLowerCase();
                   return (
                     <button
                       key={r.address}
@@ -894,6 +1072,13 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
                   );
                 })}
               </div>
+              {!selectedQuote.native && (
+                <p style={{ fontSize: "11.5px", color: "var(--text-dim)", lineHeight: 1.45 }}>
+                  Direct V4 dividend routes for {selectedQuote.symbol}:{" "}
+                  {allowedRewards.map((r) => r.symbol).join(", ")}. Pick HYPE pair to pay dividends in all 6
+                  stock/base assets.
+                </p>
+              )}
             </div>
           )}
 
@@ -935,16 +1120,7 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
                   max={10}
                   step={1}
                   value={taxPct}
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    setActiveStyle(null);
-                    setTaxPct(next);
-                    if (next > 0 && splitSum === 0) {
-                      setCreatorPct(20);
-                      setBurnPct(30);
-                      setHolderPct(50);
-                    }
-                  }}
+                  onChange={(e) => updateTaxPct(Number(e.target.value))}
                   className="slider-volt"
                 />
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
@@ -952,15 +1128,7 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
                     <button
                       key={pct}
                       type="button"
-                      onClick={() => {
-                        setActiveStyle(null);
-                        setTaxPct(pct);
-                        if (pct > 0 && splitSum === 0) {
-                          setCreatorPct(20);
-                          setBurnPct(30);
-                          setHolderPct(50);
-                        }
-                      }}
+                      onClick={() => updateTaxPct(pct)}
                       className={taxPct === pct ? "pill-volt mono" : "btn-subtle mono"}
                       style={{ padding: "5px 11px", fontSize: "12px" }}
                     >
@@ -973,11 +1141,13 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
               {/* Split Sliders */}
               {needsVault && (
                 <div style={{ display: "grid", gap: "10px", borderTop: "1px solid var(--border)", paddingTop: "14px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                     <div>
                       <div style={{ fontSize: "13px", fontWeight: 700 }}>Tax Allocation Split</div>
                       <div style={{ fontSize: "11.5px", color: "var(--text-dim)" }}>
-                        Choose how your {taxPct}% swap tax is distributed
+                        {taxPct > 0
+                          ? `Choose how your ${taxPct}% swap tax is distributed`
+                          : "Choose how anti-sniper launch fees are distributed"}
                       </div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -1077,21 +1247,21 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
 
                 {antiSniperMin > 0 && (
                   <div style={{ display: "grid", gap: "6px" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", gap: "8px", flexWrap: "wrap" }}>
                       <span style={{ color: "var(--text-dim)" }}>Starting Buy Fee</span>
                       <span className="mono" style={{ fontWeight: 700, color: "var(--volt)" }}>
-                        {antiSniperStartPct}% → 0% over {antiSniperMin}m
+                        {effectiveAntiSniperStartPct}% → {(taxPct + 0.4).toFixed(1)}% total over {antiSniperMin}m
                       </span>
                     </div>
                     <input
                       type="range"
-                      min={10}
+                      min={minEarlyBuyPct}
                       max={95}
                       step={1}
-                      value={antiSniperStartPct}
+                      value={effectiveAntiSniperStartPct}
                       onChange={(e) => {
                         setActiveStyle(null);
-                        setAntiSniperStartPct(Number(e.target.value));
+                        setAntiSniperStartPct(Math.max(minEarlyBuyPct, Number(e.target.value)));
                       }}
                       className="slider-volt"
                     />
@@ -1123,14 +1293,16 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
                 <label style={labelStyle}>
                   <div style={{ display: "flex", justifyContent: "space-between" }}>
                     <span>CREATE2 Salt Tag</span>
-                    <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
-                      {saltText.length}/32
+                    <span
+                      className="mono"
+                      style={{ fontSize: "11px", color: saltBytes >= 32 ? "var(--warn)" : "var(--text-dim)" }}
+                    >
+                      {saltBytes}/32 bytes
                     </span>
                   </div>
                   <input
                     value={saltText}
-                    maxLength={32}
-                    onChange={(e) => setSaltText(e.target.value.slice(0, 32))}
+                    onChange={(e) => setSaltText(clampUtf8Bytes(e.target.value, 32))}
                     placeholder="SENT"
                     className="input-luxury mono"
                     style={{ fontSize: "13px" }}
@@ -1162,7 +1334,7 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
               />
             </label>
 
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+            <div className="ls-devbuy-grid">
               {devBuyChips.map((chip) => {
                 const active = devBuy.trim() === chip;
                 return (
@@ -1171,7 +1343,12 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
                     type="button"
                     onClick={() => setDevBuy(chip)}
                     className={active ? "pill-volt mono" : "btn-subtle mono"}
-                    style={{ padding: "5px 11px", fontSize: "11.5px" }}
+                    style={{
+                      padding: "6px 6px",
+                      fontSize: "11.5px",
+                      justifyContent: "center",
+                      whiteSpace: "nowrap",
+                    }}
                   >
                     {chip} {selectedQuote.symbol}
                   </button>
@@ -1195,27 +1372,74 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
             </div>
           )}
 
+          {launchSuccessHash && (
+            <div
+              style={{
+                color: "var(--up)",
+                fontSize: "13px",
+                padding: "12px 14px",
+                background: "var(--up-dim)",
+                border: "1px solid rgba(52, 211, 153, 0.35)",
+                borderRadius: "10px",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "12px",
+                flexWrap: "wrap",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <span className="live-dot-up" />
+                <span>
+                  Token launched!{" "}
+                  <a
+                    href={`${EXPLORER_TX_BASE}/${launchSuccessHash}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mono"
+                    style={{ color: "var(--up)", textDecoration: "underline", textUnderlineOffset: "3px" }}
+                  >
+                    {truncateHash(launchSuccessHash)} ↗
+                  </a>
+                </span>
+              </div>
+              <Link
+                href="/explore"
+                className="mono"
+                style={{
+                  color: "var(--volt)",
+                  fontWeight: 700,
+                  fontSize: "12px",
+                  textDecoration: "underline",
+                  textUnderlineOffset: "3px",
+                }}
+              >
+                View in Explore →
+              </Link>
+            </div>
+          )}
+
           <div style={{ display: "grid", gap: "10px" }}>
             {needsErc20Approve && appConfig.contracts.factory && (
               <button
                 type="button"
                 onClick={() => {
                   setFormError(null);
-                  try {
-                    const raw = parseUnits(devBuy.trim(), selectedQuote.decimals);
-                    if (raw <= 0n) return;
-                    setIntent(
-                      buildApproveIntent({
-                        chainId: appConfig.chainId,
-                        token: selectedQuote.address,
-                        tokenSymbol: selectedQuote.symbol,
-                        spender: appConfig.contracts.factory!,
-                        amount: raw,
-                      }),
-                    );
-                  } catch {
-                    setFormError("Invalid Initial Dev Buy amount.");
+                  const parsed = parseDevBuyAmount(devBuy, selectedQuote.decimals, selectedQuote.symbol);
+                  if (!parsed.ok) {
+                    setFormError(parsed.error);
+                    return;
                   }
+                  if (parsed.value <= 0n) return;
+                  setIntent(
+                    buildApproveIntent({
+                      chainId: appConfig.chainId,
+                      token: selectedQuote.address,
+                      tokenSymbol: selectedQuote.symbol,
+                      spender: appConfig.contracts.factory!,
+                      amount: parsed.value,
+                    }),
+                  );
                 }}
                 className="btn-ghost"
                 style={{ width: "100%" }}
@@ -1230,14 +1454,16 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
               className="btn-volt"
               style={{ width: "100%", padding: "15px 22px", fontSize: "15.5px" }}
             >
-              Launch Token · Free (0 HYPE)
+              {hasDevBuy
+                ? `${needsErc20Approve ? "2. " : ""}Launch Token + ${devBuy.trim()} ${selectedQuote.symbol} Dev Buy`
+                : "Launch Token · Free (0 HYPE)"}
             </button>
           </div>
         </section>
       </div>
 
       {/* RIGHT COLUMN: Sticky Clean Live Card Preview */}
-      <aside style={{ position: "sticky", top: "88px" }}>
+      <aside className="ls-preview-aside">
         <div
           className="glass-card-volt card-beam anim-up anim-delay-2"
           style={{ padding: "22px", display: "grid", gap: "18px" }}
@@ -1358,17 +1584,41 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
 
           {/* Simple Horizontal 3-Color Vault Split Bar */}
           {needsVault ? (
-            <div style={{ display: "grid", gap: "9px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11.5px" }}>
-                <span style={{ color: "var(--text-dim)", fontWeight: 600 }}>Fee Split</span>
+            <div
+              style={{
+                display: "grid",
+                gap: "9px",
+                ...(invalidSplit
+                  ? {
+                      padding: "10px 12px",
+                      borderRadius: "11px",
+                      background: "var(--down-dim)",
+                      border: "1px solid rgba(251, 113, 133, 0.4)",
+                    }
+                  : {}),
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11.5px", gap: "8px" }}>
+                <span style={{ color: invalidSplit ? "var(--down)" : "var(--text-dim)", fontWeight: 600 }}>
+                  Fee Split
+                </span>
                 <span
                   className="mono"
                   style={{
                     fontWeight: 700,
-                    color: splitSum === 100 ? "var(--up)" : "var(--down)",
+                    ...(invalidSplit
+                      ? {
+                          padding: "2px 8px",
+                          borderRadius: "999px",
+                          background: "rgba(251, 113, 133, 0.18)",
+                          border: "1px solid rgba(251, 113, 133, 0.45)",
+                          color: "var(--down)",
+                          fontSize: "11px",
+                        }
+                      : { color: "var(--up)" }),
                   }}
                 >
-                  {splitSum === 100 ? "100%" : `${splitSum}% (must equal 100%)`}
+                  {invalidSplit ? `${splitSum}% · must equal 100%` : "100%"}
                 </span>
               </div>
 
@@ -1376,37 +1626,50 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
                 style={{
                   height: "10px",
                   borderRadius: "999px",
-                  background: "rgba(255, 255, 255, 0.08)",
+                  background: invalidSplit ? "rgba(251, 113, 133, 0.16)" : "rgba(255, 255, 255, 0.08)",
+                  border: invalidSplit ? "1px solid rgba(251, 113, 133, 0.45)" : "none",
                   overflow: "hidden",
                   display: "flex",
                 }}
               >
-                {creatorBarW > 0 && (
+                {invalidSplit ? (
                   <div
                     style={{
-                      width: `${creatorBarW}%`,
-                      background: "#34d399",
+                      width: `${Math.min(100, Math.max(0, splitSum))}%`,
+                      background: "var(--down)",
                       transition: "width 240ms var(--ease-out)",
                     }}
                   />
-                )}
-                {burnBarW > 0 && (
-                  <div
-                    style={{
-                      width: `${burnBarW}%`,
-                      background: "#fbbf24",
-                      transition: "width 240ms var(--ease-out)",
-                    }}
-                  />
-                )}
-                {holderBarW > 0 && (
-                  <div
-                    style={{
-                      width: `${holderBarW}%`,
-                      background: "#c6f600",
-                      transition: "width 240ms var(--ease-out)",
-                    }}
-                  />
+                ) : (
+                  <>
+                    {creatorBarW > 0 && (
+                      <div
+                        style={{
+                          width: `${creatorBarW}%`,
+                          background: "#34d399",
+                          transition: "width 240ms var(--ease-out)",
+                        }}
+                      />
+                    )}
+                    {burnBarW > 0 && (
+                      <div
+                        style={{
+                          width: `${burnBarW}%`,
+                          background: "#fbbf24",
+                          transition: "width 240ms var(--ease-out)",
+                        }}
+                      />
+                    )}
+                    {holderBarW > 0 && (
+                      <div
+                        style={{
+                          width: `${holderBarW}%`,
+                          background: "#c6f600",
+                          transition: "width 240ms var(--ease-out)",
+                        }}
+                      />
+                    )}
+                  </>
                 )}
               </div>
 
@@ -1420,28 +1683,49 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
               >
                 <div style={{ display: "grid", gap: "2px" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--text-dim)" }}>
-                    <span style={{ width: "7px", height: "7px", borderRadius: "999px", background: "#34d399" }} />
+                    <span
+                      style={{
+                        width: "7px",
+                        height: "7px",
+                        borderRadius: "999px",
+                        background: invalidSplit ? "var(--down)" : "#34d399",
+                      }}
+                    />
                     Creator
                   </span>
-                  <span className="mono num" style={{ fontWeight: 700, color: "#34d399" }}>
+                  <span className="mono num" style={{ fontWeight: 700, color: invalidSplit ? "var(--down)" : "#34d399" }}>
                     {creatorPct}%
                   </span>
                 </div>
                 <div style={{ display: "grid", gap: "2px" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--text-dim)" }}>
-                    <span style={{ width: "7px", height: "7px", borderRadius: "999px", background: "#fbbf24" }} />
+                    <span
+                      style={{
+                        width: "7px",
+                        height: "7px",
+                        borderRadius: "999px",
+                        background: invalidSplit ? "var(--down)" : "#fbbf24",
+                      }}
+                    />
                     Burn
                   </span>
-                  <span className="mono num" style={{ fontWeight: 700, color: "#fbbf24" }}>
+                  <span className="mono num" style={{ fontWeight: 700, color: invalidSplit ? "var(--down)" : "#fbbf24" }}>
                     {burnPct}%
                   </span>
                 </div>
                 <div style={{ display: "grid", gap: "2px" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--text-dim)" }}>
-                    <span style={{ width: "7px", height: "7px", borderRadius: "999px", background: "#c6f600" }} />
+                    <span
+                      style={{
+                        width: "7px",
+                        height: "7px",
+                        borderRadius: "999px",
+                        background: invalidSplit ? "var(--down)" : "#c6f600",
+                      }}
+                    />
                     Dividends
                   </span>
-                  <span className="mono num" style={{ fontWeight: 700, color: "var(--volt)" }}>
+                  <span className="mono num" style={{ fontWeight: 700, color: invalidSplit ? "var(--down)" : "var(--volt)" }}>
                     {holderPct}%
                   </span>
                 </div>
@@ -1479,7 +1763,9 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
                 fontWeight: 700,
               }}
             >
-              <span>Anti-Sniper: {antiSniperStartPct}% → 0% over {antiSniperMin}m</span>
+              <span>
+                Anti-Sniper: {effectiveAntiSniperStartPct}% → {(taxPct + 0.4).toFixed(1)}% total over {antiSniperMin}m
+              </span>
             </div>
           )}
 
@@ -1521,7 +1807,16 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
         </div>
       </aside>
 
-      <ReviewCalldataModal intent={intent} onClose={() => setIntent(null)} />
+      <ReviewCalldataModal
+        intent={intent}
+        onClose={() => setIntent(null)}
+        onSuccess={(txHash) => {
+          if (intent?.kind === "LAUNCH") {
+            setSaltText(`SENT-${Math.floor(Date.now() % 10000)}`);
+            setLaunchSuccessHash(txHash);
+          }
+        }}
+      />
     </div>
   );
 }

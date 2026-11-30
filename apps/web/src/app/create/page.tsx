@@ -9,17 +9,19 @@ export const dynamic = "force-dynamic";
 export default async function CreatePage({
   searchParams,
 }: {
-  searchParams: Promise<{ preset?: string | string[] }>;
+  searchParams: Promise<{ preset?: string | string[]; reward?: string | string[] }>;
 }): Promise<JSX.Element> {
   const [config, resolvedParams] = await Promise.all([getConfig(), searchParams]);
   const rawPreset = resolvedParams.preset;
+  const rawReward = resolvedParams.reward;
   const initialPreset = typeof rawPreset === "string" ? rawPreset : undefined;
+  const initialReward = typeof rawReward === "string" ? rawReward : undefined;
 
   return (
     <div className="hero-aura">
       <div
         className="container-wide"
-        style={{ paddingTop: "32px", paddingBottom: "72px", display: "grid", gap: "24px" }}
+        style={{ paddingTop: "28px", paddingBottom: "48px", display: "grid", gap: "22px" }}
       >
         <header className="anim-up" style={{ display: "grid", gap: "10px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
@@ -44,7 +46,11 @@ export default async function CreatePage({
           </p>
         </header>
 
-        <LaunchStudioForm config={config} {...(initialPreset !== undefined ? { initialPreset } : {})} />
+        <LaunchStudioForm
+          config={config}
+          {...(initialPreset !== undefined ? { initialPreset } : {})}
+          {...(initialReward !== undefined ? { initialReward } : {})}
+        />
       </div>
     </div>
   );

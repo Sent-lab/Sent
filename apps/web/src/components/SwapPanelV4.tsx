@@ -43,6 +43,10 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
   const [amount, setAmount] = useState(isStableQuote ? "100" : "1");
   const [slippageBps, setSlippageBps] = useState<number>(300);
   const [quotedOut, setQuotedOut] = useState<bigint | null>(null);
+  const [quotedProtocolFee, setQuotedProtocolFee] = useState<bigint | null>(null);
+  const [quotedVaultFee, setQuotedVaultFee] = useState<bigint | null>(null);
+  const [quoteError, setQuoteError] = useState<boolean>(false);
+  const [quoteAttempt, setQuoteAttempt] = useState<number>(0);
   const [quoting, setQuoting] = useState(false);
   const [intent, setIntent] = useState<TransactionIntent | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -60,31 +64,41 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
       currency0: market.tokenIs0 ? market.token : market.quote,
       currency1: market.tokenIs0 ? market.quote : market.token,
       fee: 0,
-      tickSpacing: 200,
+      tickSpacing: quoteAsset?.tickSpacing ?? 200,
       hooks: config.contracts.hook ?? ("0x0000000000000000000000000000000000000000" as `0x${string}`),
     }),
-    [market.tokenIs0, market.token, market.quote, config.contracts.hook],
+    [market.tokenIs0, market.token, market.quote, quoteAsset?.tickSpacing, config.contracts.hook],
   );
+
+  const parsedRawIn = useMemo<bigint>(() => {
+    const trimmed = amount.trim();
+    if (!trimmed || !/^\d+(\.\d+)?$/.test(trimmed)) return 0n;
+    const dotIdx = trimmed.indexOf(".");
+    if (dotIdx !== -1 && trimmed.length - dotIdx - 1 > inDecimals) return 0n;
+    try {
+      const val = parseUnits(trimmed, inDecimals);
+      return val > 0n ? val : 0n;
+    } catch {
+      return 0n;
+    }
+  }, [amount, inDecimals]);
 
   // Live on-chain V4 quote via SentRouter.quoteExactIn so minAmountOut enforces real slippage protection
   useEffect(() => {
     const router = config.contracts.router;
-    if (!router) return;
-    let rawIn: bigint;
-    try {
-      rawIn = parseUnits(amount.trim() || "0", inDecimals);
-    } catch {
+    if (!router || parsedRawIn <= 0n) {
       setQuotedOut(null);
-      return;
-    }
-    if (rawIn <= 0n) {
-      setQuotedOut(null);
+      setQuotedProtocolFee(null);
+      setQuotedVaultFee(null);
+      setQuoteError(false);
+      setQuoting(false);
       return;
     }
 
     let cancelled = false;
+    setQuoting(true);
+    setQuoteError(false);
     const timer = setTimeout(() => {
-      setQuoting(true);
       const rpcUrl = config.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
       const client = createPublicClient({ transport: http(rpcUrl) });
       void client
@@ -92,13 +106,24 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
           address: router,
           abi: sentRouterAbi,
           functionName: "quoteExactIn",
-          args: [poolKey, zeroForOne, rawIn],
+          args: [poolKey, zeroForOne, parsedRawIn],
         })
         .then(({ result }) => {
-          if (!cancelled) setQuotedOut(result[0]);
+          if (!cancelled) {
+            const [amountOut, protocolFee, vaultFee] = result;
+            setQuotedOut(amountOut);
+            setQuotedProtocolFee(protocolFee);
+            setQuotedVaultFee(vaultFee);
+            setQuoteError(amountOut <= 0n);
+          }
         })
         .catch(() => {
-          if (!cancelled) setQuotedOut(null);
+          if (!cancelled) {
+            setQuotedOut(null);
+            setQuotedProtocolFee(null);
+            setQuotedVaultFee(null);
+            setQuoteError(true);
+          }
         })
         .finally(() => {
           if (!cancelled) setQuoting(false);
@@ -109,30 +134,53 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [amount, inDecimals, zeroForOne, poolKey, config.contracts.router, config.chainId]);
+  }, [parsedRawIn, zeroForOne, poolKey, config.contracts.router, config.chainId, quoteAttempt]);
 
-  const minOut =
-    quotedOut !== null && quotedOut > 0n
+  const minOut: bigint | null =
+    !quoting && quotedOut !== null && quotedOut > 0n
       ? (quotedOut * BigInt(10_000 - slippageBps)) / 10_000n || 1n
-      : 1n;
+      : null;
 
   const formattedQuoteOut =
-    quotedOut !== null
+    quotedOut !== null && quotedOut > 0n
       ? `${Number(formatUnits(quotedOut, outDecimals)).toLocaleString("en-US", { maximumFractionDigits: outDecimals === 18 && isBuy ? 2 : 6 })} ${outSymbol}`
       : `— ${outSymbol}`;
 
   const formattedMinOut =
-    quotedOut !== null && quotedOut > 0n
+    minOut !== null
       ? `${Number(formatUnits(minOut, outDecimals)).toLocaleString("en-US", { maximumFractionDigits: outDecimals === 18 && isBuy ? 2 : 6 })} ${outSymbol}`
       : `— ${outSymbol}`;
 
-  const vaultTaxPct = (market.creatorFeePips / 10_000).toFixed(2);
-  const protocolFeePct = (market.protocolFeePips / 10_000).toFixed(2);
+  // Derive live effective fee rates from quoteExactIn (captures active Anti-Sniper fees on BUY)
+  const grossQuoteForFee =
+    quotedOut !== null && quotedProtocolFee !== null && quotedVaultFee !== null
+      ? isBuy
+        ? parsedRawIn
+        : quotedOut + quotedProtocolFee + quotedVaultFee
+      : 0n;
+  const baseVaultPctNum = market.creatorFeePips / 10_000;
+  const baseProtocolPctNum = market.protocolFeePips / 10_000;
+  const liveVaultPctNum =
+    grossQuoteForFee > 0n && quotedVaultFee !== null
+      ? Number((quotedVaultFee * 10_000n) / grossQuoteForFee) / 100
+      : baseVaultPctNum;
+  const liveProtocolPctNum =
+    grossQuoteForFee > 0n && quotedProtocolFee !== null
+      ? Number((quotedProtocolFee * 10_000n) / grossQuoteForFee) / 100
+      : baseProtocolPctNum;
+  const isAntiSniperFee = isBuy && grossQuoteForFee > 0n && liveVaultPctNum > baseVaultPctNum + 0.05;
+
+  const vaultTaxPct = liveVaultPctNum.toFixed(2);
+  const protocolFeePct = baseProtocolPctNum.toFixed(2);
+  const canSwap = !quoting && minOut !== null && parsedRawIn > 0n;
 
   const handleSwitchSide = (next: "BUY" | "SELL") => {
     setSide(next);
     setError(null);
     setQuotedOut(null);
+    setQuotedProtocolFee(null);
+    setQuotedVaultFee(null);
+    setQuoteError(false);
     if (next === "BUY") {
       setAmount(isStableQuote ? "100" : "1");
     } else {
@@ -146,9 +194,19 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
       setError("Router address not configured yet.");
       return;
     }
+    const trimmed = amount.trim();
+    if (!trimmed || !/^\d+(\.\d+)?$/.test(trimmed)) {
+      setError("Enter a valid positive amount.");
+      return;
+    }
+    const dotIdx = trimmed.indexOf(".");
+    if (dotIdx !== -1 && trimmed.length - dotIdx - 1 > inDecimals) {
+      setError(`Maximum ${inDecimals} decimal places for ${inSymbol}.`);
+      return;
+    }
     let rawIn: bigint;
     try {
-      rawIn = parseUnits(amount.trim() || "0", inDecimals);
+      rawIn = parseUnits(trimmed, inDecimals);
     } catch {
       setError("Invalid amount.");
       return;
@@ -171,7 +229,15 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
       return;
     }
 
-    const totalPct = ((market.creatorFeePips + market.protocolFeePips) / 10_000).toFixed(2);
+    if (quoting || minOut === null) {
+      setError("Wait for a valid V4 quote before swapping.");
+      return;
+    }
+
+    const totalPct = (liveVaultPctNum + liveProtocolPctNum).toFixed(2);
+    const feeBreakdown = isAntiSniperFee
+      ? `${totalPct}% (${vaultTaxPct}% vault + anti-sniper + ${liveProtocolPctNum.toFixed(2)}% protocol)`
+      : `${totalPct}% (${vaultTaxPct}% vault + ${liveProtocolPctNum.toFixed(2)}% protocol)`;
     setIntent(
       buildSwapIntent({
         chainId: config.chainId,
@@ -184,7 +250,7 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
         deadline: BigInt(Math.floor(Date.now() / 1000) + 300),
         inputSymbol: inSymbol,
         outputSymbol: outSymbol,
-        feeLabel: `${totalPct}% (${vaultTaxPct}% vault + ${protocolFeePct}% protocol)`,
+        feeLabel: feeBreakdown,
       }),
     );
   };
@@ -407,16 +473,18 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
         <div style={{ height: "1px", background: "rgba(255, 255, 255, 0.06)", margin: "2px 0" }} />
 
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-          <span style={{ color: "var(--text-dim)" }}>Vault Tax</span>
-          <span className="mono num" style={{ color: "var(--text-secondary)" }}>
-            {vaultTaxPct}% {market.feeLocked ? "· Locked" : "· Lower-Only"}
+          <span style={{ color: isAntiSniperFee ? "var(--warn)" : "var(--text-dim)" }}>
+            {isAntiSniperFee ? "Vault + Anti-Sniper" : "Vault Tax"}
+          </span>
+          <span className="mono num" style={{ color: isAntiSniperFee ? "var(--warn)" : "var(--text-secondary)", fontWeight: isAntiSniperFee ? 700 : 400 }}>
+            {vaultTaxPct}% {isAntiSniperFee ? "· Live" : market.feeLocked ? "· Locked" : "· Lower-Only"}
           </span>
         </div>
 
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
           <span style={{ color: "var(--text-dim)" }}>Protocol Fee</span>
           <span className="mono" style={{ color: "var(--text-secondary)" }}>
-            0.40% → 50% $SENT Burn
+            {protocolFeePct}% → 50% $SENT Burn
           </span>
         </div>
 
@@ -427,6 +495,33 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
           </span>
         </div>
       </div>
+
+      {!quoting && quoteError && parsedRawIn > 0n && (
+        <div
+          style={{
+            color: "var(--warn)",
+            fontSize: "12px",
+            background: "var(--warn-dim)",
+            border: "1px solid rgba(251, 191, 36, 0.35)",
+            borderRadius: "8px",
+            padding: "9px 12px",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "10px",
+          }}
+        >
+          <span>Quote unavailable — check pool liquidity or retry</span>
+          <button
+            type="button"
+            onClick={() => setQuoteAttempt((n) => n + 1)}
+            className="btn-subtle mono"
+            style={{ padding: "4px 9px", fontSize: "11px", color: "var(--warn)", borderColor: "rgba(251, 191, 36, 0.45)", flexShrink: 0 }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {error && (
         <div
@@ -443,6 +538,35 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
         </div>
       )}
 
+      <style>{`
+        .btn-sell-v4 {
+          width: 100%;
+          padding: 14px 18px;
+          border-radius: var(--radius);
+          background: linear-gradient(180deg, #fb7185 0%, #e11d48 100%);
+          color: #ffffff;
+          font-weight: 800;
+          font-size: 14.5px;
+          letter-spacing: -0.01em;
+          border: 1px solid rgba(251, 113, 133, 0.55);
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 8px 24px rgba(225, 29, 72, 0.25);
+          transition: transform var(--dur-fast) var(--ease-out), filter var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+        }
+        .btn-sell-v4:hover:not(:disabled) {
+          transform: translateY(-1px);
+          filter: brightness(1.06);
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 12px 28px rgba(225, 29, 72, 0.38);
+        }
+        .btn-sell-v4:active:not(:disabled) {
+          transform: translateY(0);
+        }
+        .btn-sell-v4:disabled {
+          opacity: 0.45;
+          cursor: not-allowed;
+          box-shadow: none;
+        }
+      `}</style>
+
       {/* Action Buttons */}
       <div style={{ display: "grid", gap: "8px" }}>
         {!isNativeIn && (
@@ -454,31 +578,25 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
         {isBuy ? (
           <button
             type="button"
+            disabled={!canSwap}
             onClick={() => handleAction("SWAP")}
             className="btn-volt"
             style={{ width: "100%", padding: "14px 18px", fontSize: "14.5px" }}
           >
-            {isNativeIn ? `Buy $${market.symbol} with ${inSymbol}` : `2. Swap ${inSymbol} → $${market.symbol}`}
+            {quoting
+              ? "Quoting…"
+              : isNativeIn
+                ? `Buy $${market.symbol} with ${inSymbol}`
+                : `2. Swap ${inSymbol} → $${market.symbol}`}
           </button>
         ) : (
           <button
             type="button"
+            disabled={!canSwap}
             onClick={() => handleAction("SWAP")}
-            style={{
-              width: "100%",
-              padding: "14px 18px",
-              borderRadius: "var(--radius)",
-              background: "linear-gradient(180deg, #fb7185 0%, #e11d48 100%)",
-              color: "#ffffff",
-              fontWeight: 800,
-              fontSize: "14.5px",
-              letterSpacing: "-0.01em",
-              border: "1px solid rgba(251, 113, 133, 0.55)",
-              boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 8px 24px rgba(225, 29, 72, 0.25)",
-              transition: "transform var(--dur-fast) var(--ease-out), filter var(--dur-fast) var(--ease-out)",
-            }}
+            className="btn-sell-v4"
           >
-            2. Sell ${market.symbol} → {outSymbol}
+            {quoting ? "Quoting…" : `2. Sell $${market.symbol} → ${outSymbol}`}
           </button>
         )}
       </div>
