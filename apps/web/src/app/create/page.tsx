@@ -1,24 +1,53 @@
+import type { JSX } from "react";
 import { getConfig } from "../../lib/api.ts";
 import { LaunchStudioForm } from "../../components/LaunchStudioForm.tsx";
-import type { JSX } from "react";
 
 export const dynamic = "force-dynamic";
 
-export default async function CreatePage(): Promise<JSX.Element> {
-  const config = await getConfig();
+export default async function CreatePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ preset?: string | string[] }>;
+}): Promise<JSX.Element> {
+  const [config, resolvedParams] = await Promise.all([getConfig(), searchParams]);
+  const rawPreset = resolvedParams.preset;
+  const initialPreset = typeof rawPreset === "string" ? rawPreset : undefined;
 
   return (
-    <div className="container-wide" style={{ paddingTop: "32px", display: "grid", gap: "20px" }}>
-      <div style={{ maxWidth: "760px", margin: "0 auto", width: "100%" }}>
-        <div style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.08em", color: "var(--volt)" }}>
-          FLAP-STYLE V4 LAUNCH STUDIO · ELYSIUM {config.chainId}
-        </div>
-        <h1 style={{ margin: "6px 0 4px", fontSize: "28px" }}>Launch a Token on SENT</h1>
-        <p style={{ margin: 0, color: "var(--text-dim)", fontSize: "14px" }}>
-          0 HYPE launch fee · Permanently locked Uniswap V4 LP · Unlocked creator fees · 100% on-chain Stock Dividends.
-        </p>
+    <div className="hero-aura">
+      <div
+        className="container-wide"
+        style={{ paddingTop: "36px", paddingBottom: "72px", display: "grid", gap: "28px" }}
+      >
+        <header style={{ display: "grid", gap: "10px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+            <span className="pill-volt">
+              <span className="live-dot" />
+              ELYSIUM {config.chainId} · LAUNCH STUDIO
+            </span>
+            <span className="pill-up">0 HYPE LAUNCH FEE</span>
+            <span className="pill-stock">100% ON-CHAIN STOCK DIVIDENDS</span>
+          </div>
+
+          <h1
+            className="section-title"
+            style={{ fontSize: "clamp(1.75rem, 3vw, 2.5rem)", letterSpacing: "-0.03em", marginTop: "2px" }}
+          >
+            Architect &amp; Deploy a Uniswap V4 Token Vault
+          </h1>
+
+          <p style={{ color: "var(--text-dim)", fontSize: "14.5px", maxWidth: "740px" }}>
+            Configure swap tax, MEV anti-sniper decay, permanent V4 liquidity lock, unlocked Block-1 creator fees, and
+            live 1-hour streaming xStock dividends — compiled deterministically with{" "}
+            <span className="mono" style={{ color: "var(--text-secondary)" }}>
+              Review ≡ Calldata
+            </span>
+            .
+          </p>
+        </header>
+
+        <LaunchStudioForm config={config} {...(initialPreset !== undefined ? { initialPreset } : {})} />
       </div>
-      <LaunchStudioForm config={config} />
     </div>
   );
 }
