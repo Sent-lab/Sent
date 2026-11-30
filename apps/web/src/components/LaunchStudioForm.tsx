@@ -411,7 +411,7 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
       return;
     }
     if (!appConfig.contracts.factory) {
-      setFormError("Set NEXT_PUBLIC_FACTORY_ADDRESS after deploying DeployElysium.s.sol.");
+      setFormError("Factory contract is not configured on this network yet.");
       return;
     }
     if (needsVault && splitSum !== 100) {
@@ -897,229 +897,232 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
             </div>
           )}
 
-          {/* Collapsible Advanced Controls (Tax, Split, Anti-Sniper, Salt) */}
-          <div style={{ borderTop: "1px solid var(--border)", paddingTop: "12px", display: "grid", gap: "14px" }}>
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((prev) => !prev)}
-              aria-expanded={showAdvanced}
+          {/* Direct Tax, Fee Split & Anti-Sniper Controls (always visible) */}
+          <div
+            style={{
+              borderTop: "1px solid var(--border)",
+              paddingTop: "14px",
+              display: "grid",
+              gap: "16px",
+            }}
+          >
+            <div
               style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                width: "100%",
-                fontSize: "13px",
-                fontWeight: 600,
-                color: "var(--text-secondary)",
+                display: "grid",
+                gap: "16px",
+                padding: "16px",
+                borderRadius: "13px",
+                background: "rgba(5, 6, 7, 0.55)",
+                border: "1px solid var(--border)",
               }}
             >
-              <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                <span>Customize Tax, Split &amp; Anti-Sniper</span>
-                {antiSniperMin > 0 && (
-                  <span
-                    className="pill mono"
-                    style={{
-                      padding: "2px 7px",
-                      fontSize: "10px",
-                      color: "var(--warn)",
-                      borderColor: "rgba(251, 191, 36, 0.38)",
-                    }}
-                  >
-                    Anti-Sniper {antiSniperMin}m
-                  </span>
-                )}
-              </span>
-              <span style={{ color: "var(--text-dim)", fontSize: "12px" }}>{showAdvanced ? "▴" : "▾"}</span>
-            </button>
-
-            {showAdvanced && (
-              <div
-                style={{
-                  display: "grid",
-                  gap: "16px",
-                  padding: "16px",
-                  borderRadius: "13px",
-                  background: "rgba(5, 6, 7, 0.55)",
-                  border: "1px solid var(--border)",
-                }}
-              >
-                {/* Swap Tax */}
-                <div style={{ display: "grid", gap: "8px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: "12.5px", fontWeight: 600 }}>Swap Tax</span>
-                    <span className="kpi-value" style={{ fontSize: "16px", color: "var(--volt)" }}>
-                      {taxPct}%
-                    </span>
+              {/* Swap Tax */}
+              <div style={{ display: "grid", gap: "8px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    <div style={{ fontSize: "13px", fontWeight: 700 }}>Swap Tax (0% – 10%)</div>
+                    <div style={{ fontSize: "11.5px", color: "var(--text-dim)" }}>
+                      Can only be lowered or locked forever after launch · +0.40% protocol fee
+                    </div>
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={10}
-                    step={1}
-                    value={taxPct}
-                    onChange={(e) => {
-                      const next = Number(e.target.value);
+                  <span className="kpi-value" style={{ fontSize: "18px", color: "var(--volt)" }}>
+                    {taxPct}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={10}
+                  step={1}
+                  value={taxPct}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setActiveStyle(null);
+                    setTaxPct(next);
+                    if (next > 0 && splitSum === 0) {
+                      setCreatorPct(20);
+                      setBurnPct(30);
+                      setHolderPct(50);
+                    }
+                  }}
+                  className="slider-volt"
+                />
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                  {[0, 1, 2, 3, 5, 8, 10].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => {
+                        setActiveStyle(null);
+                        setTaxPct(pct);
+                        if (pct > 0 && splitSum === 0) {
+                          setCreatorPct(20);
+                          setBurnPct(30);
+                          setHolderPct(50);
+                        }
+                      }}
+                      className={taxPct === pct ? "pill-volt mono" : "btn-subtle mono"}
+                      style={{ padding: "5px 11px", fontSize: "12px" }}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Split Sliders */}
+              {needsVault && (
+                <div style={{ display: "grid", gap: "10px", borderTop: "1px solid var(--border)", paddingTop: "14px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                    <div>
+                      <div style={{ fontSize: "13px", fontWeight: 700 }}>Tax Allocation Split</div>
+                      <div style={{ fontSize: "11.5px", color: "var(--text-dim)" }}>
+                        Choose how your {taxPct}% swap tax is distributed
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      <span
+                        className={splitSum === 100 ? "pill-up mono" : "pill mono"}
+                        style={
+                          splitSum !== 100
+                            ? {
+                                borderColor: "rgba(251, 113, 133, 0.45)",
+                                background: "var(--down-dim)",
+                                color: "var(--down)",
+                              }
+                            : undefined
+                        }
+                      >
+                        {splitSum}% / 100%
+                      </span>
+                      {splitSum !== 100 && (
+                        <button
+                          type="button"
+                          onClick={handleAutoBalance}
+                          className="btn-subtle"
+                          style={{
+                            padding: "4px 9px",
+                            borderColor: "var(--volt-border)",
+                            color: "var(--volt)",
+                            fontSize: "11px",
+                          }}
+                        >
+                          Auto-Balance 100%
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <SplitSliderRow
+                    label="Creator Wallet (Unlocked Block 1)"
+                    color="#34d399"
+                    value={creatorPct}
+                    onChange={(v) => {
                       setActiveStyle(null);
-                      setTaxPct(next);
-                      if (next > 0 && splitSum === 0) {
-                        setCreatorPct(20);
-                        setBurnPct(30);
-                        setHolderPct(50);
-                      }
+                      setCreatorPct(v);
                     }}
-                    className="slider-volt"
                   />
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                    {TAX_PRESET_CHIPS.map((pct) => (
+                  <SplitSliderRow
+                    label="Buyback & Burn (0xdead)"
+                    color="#fbbf24"
+                    value={burnPct}
+                    onChange={(v) => {
+                      setActiveStyle(null);
+                      setBurnPct(v);
+                    }}
+                  />
+                  <SplitSliderRow
+                    label={`Holder Dividends (${selectedReward.symbol})`}
+                    color="#c6f600"
+                    value={holderPct}
+                    onChange={(v) => {
+                      setActiveStyle(null);
+                      setHolderPct(v);
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* Anti-Sniper Protection */}
+              <div style={{ display: "grid", gap: "10px", borderTop: "1px solid var(--border)", paddingTop: "14px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                  <div>
+                    <div style={{ fontSize: "13px", fontWeight: 700 }}>Anti-Sniper Protection</div>
+                    <div style={{ fontSize: "11.5px", color: "var(--text-dim)" }}>
+                      Decaying early-buy fee at launch · Dev Buy is exempt
+                    </div>
+                  </div>
+                  <div style={{ display: "inline-flex", gap: "5px" }}>
+                    {ANTI_SNIPER_WINDOWS.map((w) => (
                       <button
-                        key={pct}
+                        key={w.minutes}
                         type="button"
                         onClick={() => {
                           setActiveStyle(null);
-                          setTaxPct(pct);
-                          if (pct > 0 && splitSum === 0) {
+                          setAntiSniperMin(w.minutes);
+                          if (w.minutes > 0 && splitSum === 0) {
                             setCreatorPct(20);
                             setBurnPct(30);
                             setHolderPct(50);
                           }
                         }}
-                        className={taxPct === pct ? "pill-volt mono" : "btn-subtle mono"}
-                        style={{ padding: "4px 10px", fontSize: "11.5px" }}
+                        className={antiSniperMin === w.minutes ? "pill-volt mono" : "btn-subtle mono"}
+                        style={{ padding: "5px 10px", fontSize: "11.5px" }}
                       >
-                        {pct}%
+                        {w.label}
                       </button>
                     ))}
                   </div>
                 </div>
 
-                {/* Split Sliders */}
-                {needsVault && (
-                  <div style={{ display: "grid", gap: "10px", borderTop: "1px solid var(--border)", paddingTop: "12px" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                      <span style={{ fontSize: "12.5px", fontWeight: 600 }}>Fee Split</span>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                        <span
-                          className={splitSum === 100 ? "pill-up mono" : "pill mono"}
-                          style={
-                            splitSum !== 100
-                              ? {
-                                  borderColor: "rgba(251, 113, 133, 0.45)",
-                                  background: "var(--down-dim)",
-                                  color: "var(--down)",
-                                }
-                              : undefined
-                          }
-                        >
-                          {splitSum}% / 100%
-                        </span>
-                        {splitSum !== 100 && (
-                          <button
-                            type="button"
-                            onClick={handleAutoBalance}
-                            className="btn-subtle"
-                            style={{
-                              padding: "4px 9px",
-                              borderColor: "var(--volt-border)",
-                              color: "var(--volt)",
-                              fontSize: "11px",
-                            }}
-                          >
-                            Auto-Balance 100%
-                          </button>
-                        )}
-                      </div>
+                {antiSniperMin > 0 && (
+                  <div style={{ display: "grid", gap: "6px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px" }}>
+                      <span style={{ color: "var(--text-dim)" }}>Starting Buy Fee</span>
+                      <span className="mono" style={{ fontWeight: 700, color: "var(--volt)" }}>
+                        {antiSniperStartPct}% → 0% over {antiSniperMin}m
+                      </span>
                     </div>
-
-                    <SplitSliderRow
-                      label="Creator Wallet"
-                      color="#34d399"
-                      value={creatorPct}
-                      onChange={(v) => {
+                    <input
+                      type="range"
+                      min={10}
+                      max={95}
+                      step={1}
+                      value={antiSniperStartPct}
+                      onChange={(e) => {
                         setActiveStyle(null);
-                        setCreatorPct(v);
+                        setAntiSniperStartPct(Number(e.target.value));
                       }}
-                    />
-                    <SplitSliderRow
-                      label="Buyback & Burn"
-                      color="#fbbf24"
-                      value={burnPct}
-                      onChange={(v) => {
-                        setActiveStyle(null);
-                        setBurnPct(v);
-                      }}
-                    />
-                    <SplitSliderRow
-                      label={`Stock Dividends (${selectedReward.symbol})`}
-                      color="#c6f600"
-                      value={holderPct}
-                      onChange={(v) => {
-                        setActiveStyle(null);
-                        setHolderPct(v);
-                      }}
+                      className="slider-volt"
                     />
                   </div>
                 )}
+              </div>
+            </div>
 
-                {/* Anti-Sniper Protection */}
-                <div style={{ display: "grid", gap: "10px", borderTop: "1px solid var(--border)", paddingTop: "12px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-                    <div>
-                      <div style={{ fontSize: "12.5px", fontWeight: 600 }}>Anti-Sniper Buy Protection</div>
-                      <div style={{ fontSize: "11.5px", color: "var(--text-dim)" }}>
-                        Decaying early-buy fee · Dev Buy is exempt
-                      </div>
-                    </div>
-                    <div style={{ display: "inline-flex", gap: "5px" }}>
-                      {ANTI_SNIPER_WINDOWS.map((w) => (
-                        <button
-                          key={w.minutes}
-                          type="button"
-                          onClick={() => {
-                            setActiveStyle(null);
-                            setAntiSniperMin(w.minutes);
-                            if (w.minutes > 0 && splitSum === 0) {
-                              setCreatorPct(20);
-                              setBurnPct(30);
-                              setHolderPct(50);
-                            }
-                          }}
-                          className={antiSniperMin === w.minutes ? "pill-volt mono" : "btn-subtle mono"}
-                          style={{ padding: "5px 10px", fontSize: "11.5px" }}
-                        >
-                          {w.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {antiSniperMin > 0 && (
-                    <div style={{ display: "grid", gap: "6px" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px" }}>
-                        <span style={{ color: "var(--text-dim)" }}>Start Surcharge</span>
-                        <span className="mono" style={{ fontWeight: 700, color: "var(--volt)" }}>
-                          {antiSniperStartPct}% → 0% over {antiSniperMin}m
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={10}
-                        max={95}
-                        step={1}
-                        value={antiSniperStartPct}
-                        onChange={(e) => {
-                          setActiveStyle(null);
-                          setAntiSniperStartPct(Number(e.target.value));
-                        }}
-                        className="slider-volt"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {/* Custom Salt Tag */}
-                <label style={{ ...labelStyle, borderTop: "1px solid var(--border)", paddingTop: "12px" }}>
+            {/* Optional Custom Salt Toggle */}
+            <div style={{ display: "grid", gap: "8px" }}>
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((prev) => !prev)}
+                aria-expanded={showAdvanced}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  width: "100%",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  color: "var(--text-dim)",
+                }}
+              >
+                <span>Custom Token Address Salt (optional)</span>
+                <span>{showAdvanced ? "▴" : "▾"}</span>
+              </button>
+              {showAdvanced && (
+                <label style={labelStyle}>
                   <div style={{ display: "flex", justifyContent: "space-between" }}>
-                    <span>Custom Salt Tag (optional)</span>
+                    <span>CREATE2 Salt Tag</span>
                     <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
                       {saltText.length}/32
                     </span>
@@ -1133,8 +1136,8 @@ export function LaunchStudioForm({ config, initialPreset }: Props): JSX.Element 
                     style={{ fontSize: "13px" }}
                   />
                 </label>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </section>
 
