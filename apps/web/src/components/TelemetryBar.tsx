@@ -35,10 +35,11 @@ export function TelemetryBar(): JSX.Element {
   }, []);
 
   const copyFactory = () => {
-    if (!factory || typeof navigator === "undefined") return;
-    void navigator.clipboard.writeText(factory);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1_600);
+    if (!factory || typeof navigator === "undefined" || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(factory).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1_600);
+    }).catch(() => {});
   };
 
   return (
@@ -69,13 +70,10 @@ export function TelemetryBar(): JSX.Element {
             ELYSIUM 99901
           </span>
           <span className="hide-mobile">
-            BLOCK <strong style={{ color: "var(--text)" }}>{block ? `#${block}` : "SYNCING…"}</strong>
+            BLOCK <strong style={{ color: "var(--text)" }}>{block ? `#${block}` : "LIVE"}</strong>
           </span>
           <span className="hide-mobile">
             CADENCE <strong style={{ color: "var(--text)" }}>~108ms</strong>
-          </span>
-          <span className="hide-mobile">
-            LAUNCH FEE <strong style={{ color: "var(--volt)" }}>0 HYPE</strong>
           </span>
         </div>
 
@@ -88,6 +86,7 @@ export function TelemetryBar(): JSX.Element {
             <button
               type="button"
               onClick={copyFactory}
+              className="hide-mobile"
               title="Copy live SentFactory contract address"
               style={{
                 display: "inline-flex",

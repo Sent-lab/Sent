@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { RELAY_BRIDGE_URL } from "@sent/config";
@@ -12,7 +12,7 @@ import type { JSX } from "react";
 
 const LINKS = [
   { href: "/explore", label: "Markets" },
-  { href: "/create", label: "Launch Studio" },
+  { href: "/create", label: "Launch" },
   { href: "/flywheel", label: "$SENT Flywheel" },
 ] as const;
 
@@ -20,14 +20,32 @@ export function Nav(): JSX.Element {
   const pathname = usePathname();
   const wallet = useWallet();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [copiedAddr, setCopiedAddr] = useState(false);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
+
+  const copyConnected = () => {
+    if (!wallet.address || typeof navigator === "undefined" || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(wallet.address).then(() => {
+      setCopiedAddr(true);
+      setTimeout(() => setCopiedAddr(false), 1_500);
+    }).catch(() => {});
+  };
 
   return (
     <header className={styles.header}>
       <nav className={`${styles.inner} container-wide`} aria-label="Primary">
         <Link href="/" className={styles.brand} aria-label="SENT home">
-          <Logo size={28} />
+          <Logo size={26} />
           <span className={styles.wordmark}>SENT</span>
-          <span className={styles.networkPill}>V4 · ELYSIUM</span>
+          <span className={styles.networkPill}>ELYSIUM</span>
         </Link>
 
         <ul className={styles.links}>
@@ -63,13 +81,18 @@ export function Nav(): JSX.Element {
               onClick={() => void wallet.switchChain()}
               className={styles.warnBtn}
             >
-              Switch to Elysium ({CHAIN_ID})
+              Switch ({CHAIN_ID})
             </button>
           ) : wallet.address ? (
-            <span className={styles.connected} title={wallet.address}>
+            <button
+              type="button"
+              onClick={copyConnected}
+              className={styles.connected}
+              title={`Copy ${wallet.address}`}
+            >
               <span className="live-dot-up" />
-              {truncateAddress(wallet.address)}
-            </span>
+              <span>{copiedAddr ? "Copied ✓" : truncateAddress(wallet.address)}</span>
+            </button>
           ) : (
             <button
               type="button"
@@ -77,7 +100,7 @@ export function Nav(): JSX.Element {
               disabled={wallet.connecting}
               className={styles.connect}
             >
-              {wallet.connecting ? "Connecting…" : "Connect Wallet"}
+              {wallet.connecting ? "Connecting…" : "Connect"}
             </button>
           )}
 
@@ -92,6 +115,15 @@ export function Nav(): JSX.Element {
           </button>
         </div>
       </nav>
+
+      {wallet.error && (
+        <div className={styles.errorBanner} role="alert">
+          <span>{wallet.error}</span>
+          <button type="button" onClick={wallet.clearError} className={styles.errorDismiss} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
 
       {menuOpen && (
         <div className={styles.mobile}>

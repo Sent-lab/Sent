@@ -21,10 +21,11 @@ export function Footer(): JSX.Element {
   const [copied, setCopied] = useState<string | null>(null);
 
   const copy = (addr: string) => {
-    if (typeof navigator === "undefined") return;
-    void navigator.clipboard.writeText(addr);
-    setCopied(addr);
-    setTimeout(() => setCopied(null), 1_500);
+    if (typeof navigator === "undefined" || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(addr).then(() => {
+      setCopied(addr);
+      setTimeout(() => setCopied((curr) => (curr === addr ? null : curr)), 1_500);
+    }).catch(() => {});
   };
 
   return (
@@ -105,8 +106,8 @@ export function Footer(): JSX.Element {
             color: "var(--text-dim)",
           }}
         >
-          <span>SENT PROTOCOL · DEPLOYED BLOCK #13,307,707 · UNISWAP V4 PERMANENT LP LOCK</span>
-          <span>REVIEW ≡ CALLDATA · 100% ON-CHAIN VERIFIABLE</span>
+          <span>SENT PROTOCOL · DEPLOYED BLOCK #13,307,707 · PERMANENT UNISWAP V4 LP</span>
+          <span>100% ON-CHAIN VERIFIABLE</span>
         </div>
       </div>
     </footer>
