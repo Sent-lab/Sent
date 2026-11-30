@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { RELAY_BRIDGE_URL } from "@sent/config";
@@ -10,34 +11,23 @@ import styles from "./Nav.module.css";
 import type { JSX } from "react";
 
 const LINKS = [
-  { href: "/explore", label: "Explore" },
-  { href: "/create", label: "Create" },
+  { href: "/explore", label: "Markets" },
+  { href: "/create", label: "Launch Studio" },
   { href: "/flywheel", label: "$SENT Flywheel" },
 ] as const;
 
 export function Nav(): JSX.Element {
   const pathname = usePathname();
   const wallet = useWallet();
+  const [menuOpen, setMenuOpen] = useState(false);
 
   return (
     <header className={styles.header}>
       <nav className={`${styles.inner} container-wide`} aria-label="Primary">
         <Link href="/" className={styles.brand} aria-label="SENT home">
-          <Logo size={26} />
+          <Logo size={28} />
           <span className={styles.wordmark}>SENT</span>
-          <span
-            style={{
-              fontSize: "11px",
-              padding: "2px 7px",
-              borderRadius: "999px",
-              border: "1px solid var(--border-strong)",
-              color: "var(--volt)",
-              marginLeft: "6px",
-              letterSpacing: "0.04em",
-            }}
-          >
-            ELYSIUM
-          </span>
+          <span className={styles.networkPill}>V4 · ELYSIUM</span>
         </Link>
 
         <ul className={styles.links}>
@@ -63,36 +53,21 @@ export function Nav(): JSX.Element {
         </ul>
 
         <div className={styles.actions}>
+          <Link href="/create" className={`${styles.launchShortcut} hide-mobile`}>
+            + Launch Free
+          </Link>
+
           {wallet.wrongChain ? (
             <button
               type="button"
               onClick={() => void wallet.switchChain()}
-              style={{
-                background: "var(--warn)",
-                color: "#050607",
-                fontWeight: 700,
-                fontSize: "12px",
-                padding: "8px 14px",
-                borderRadius: "8px",
-                border: "none",
-                cursor: "pointer",
-              }}
+              className={styles.warnBtn}
             >
               Switch to Elysium ({CHAIN_ID})
             </button>
           ) : wallet.address ? (
-            <span
-              style={{
-                background: "var(--surface)",
-                border: "1px solid var(--border-strong)",
-                color: "var(--volt)",
-                fontSize: "12px",
-                fontWeight: 600,
-                padding: "8px 14px",
-                borderRadius: "8px",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
+            <span className={styles.connected} title={wallet.address}>
+              <span className="live-dot-up" />
               {truncateAddress(wallet.address)}
             </span>
           ) : (
@@ -100,22 +75,56 @@ export function Nav(): JSX.Element {
               type="button"
               onClick={() => void wallet.connect()}
               disabled={wallet.connecting}
-              style={{
-                background: "var(--volt)",
-                color: "#050607",
-                fontWeight: 700,
-                fontSize: "13px",
-                padding: "8px 16px",
-                borderRadius: "8px",
-                border: "none",
-                cursor: "pointer",
-              }}
+              className={styles.connect}
             >
               {wallet.connecting ? "Connecting…" : "Connect Wallet"}
             </button>
           )}
+
+          <button
+            type="button"
+            className={styles.toggle}
+            aria-label="Toggle navigation"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((v) => !v)}
+          >
+            <span className={`${styles.bars} ${menuOpen ? styles.barsOpen : ""}`} />
+          </button>
         </div>
       </nav>
+
+      {menuOpen && (
+        <div className={styles.mobile}>
+          <ul>
+            {LINKS.map((link) => {
+              const active = pathname === link.href || pathname.startsWith(`${link.href}/`);
+              return (
+                <li key={link.href}>
+                  <Link
+                    href={link.href}
+                    className={styles.mobileLink}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    {link.label}
+                  </Link>
+                </li>
+              );
+            })}
+            <li>
+              <a
+                href={RELAY_BRIDGE_URL}
+                target="_blank"
+                rel="noreferrer"
+                className={styles.mobileLink}
+                onClick={() => setMenuOpen(false)}
+              >
+                Bridge HYPE to Elysium ↗
+              </a>
+            </li>
+          </ul>
+        </div>
+      )}
     </header>
   );
 }

@@ -205,6 +205,33 @@ export async function getSwaps(id: string, limit = 50): Promise<SwapView[]> {
   return data?.swaps ?? [];
 }
 
+export interface CandleView {
+  readonly bucket: number;
+  readonly open: string;
+  readonly high: string;
+  readonly low: string;
+  readonly close: string;
+  readonly volume: string;
+  readonly tradeCount: number;
+}
+
+export interface HealthView {
+  readonly ok: boolean;
+  readonly chainId: number;
+  readonly indexedBlock: string;
+}
+
+export async function getHealth(): Promise<HealthView | null> {
+  return fetchJson<HealthView>("/health");
+}
+
+export async function getCandles(id: string, interval = 300, limit = 200): Promise<CandleView[]> {
+  const data = await fetchJson<{ candles: CandleView[] }>(
+    `/v1/markets/${id}/candles?interval=${interval}&limit=${limit}`,
+  );
+  return data?.candles ?? [];
+}
+
 export async function getFlywheel(): Promise<FlywheelView> {
   const data = await fetchJson<FlywheelView>("/v1/flywheel");
   return (

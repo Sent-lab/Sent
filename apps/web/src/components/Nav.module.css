@@ -1,15 +1,12 @@
-/* §212. Simple, deliberate collapse, clear current route. */
-
 .header {
   position: sticky;
   top: 0;
   z-index: var(--z-header);
-  border-bottom: 1px solid var(--border);
-  /* Translucent rather than solid so the page reads as continuous beneath it,
-     with a fallback for browsers without backdrop-filter — without the fallback
-     the header would be see-through and unreadable. */
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(16px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(5, 6, 7, 0.78);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
 }
 
 @supports not (backdrop-filter: blur(1px)) {
@@ -19,128 +16,164 @@
 .inner {
   display: flex;
   align-items: center;
-  gap: var(--s-8);
-  height: 60px;
+  gap: var(--s-6);
+  height: 66px;
 }
 
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: var(--s-3);
+  gap: 10px;
   flex-shrink: 0;
 }
 
 .wordmark {
-  font-weight: 600;
-  letter-spacing: 0.28em;
-  font-size: var(--text-sm);
-  /* The wordmark is letterspaced, which adds trailing space on the right; this
-     pulls it back so the optical gap matches the left. */
-  margin-right: -0.28em;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  font-size: 14px;
+  margin-right: -0.24em;
+  color: var(--text);
+}
+
+.networkPill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(198, 246, 0, 0.35);
+  background: rgba(198, 246, 0, 0.09);
+  color: var(--volt);
+  letter-spacing: 0.08em;
+  margin-left: 6px;
 }
 
 .links {
   display: flex;
   align-items: center;
-  gap: var(--s-1);
+  gap: 4px;
   list-style: none;
   margin-right: auto;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .link {
+  position: relative;
   display: inline-flex;
   align-items: center;
   height: 34px;
-  padding-inline: var(--s-3);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
+  padding-inline: 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-dim);
   transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
 }
 
 .link:hover {
   color: var(--text);
-  background: var(--surface);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .active {
   color: var(--text);
-  background: var(--surface);
-}
-
-/* The current route also carries a mark that is not colour (§84). */
-.active::after {
-  content: "";
-  position: absolute;
-  margin-top: 30px;
-  width: 14px;
-  height: 2px;
-  border-radius: var(--radius-full);
-  background: var(--volt);
+  background: rgba(198, 246, 0, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(198, 246, 0, 0.28);
 }
 
 .actions {
   display: flex;
   align-items: center;
-  gap: var(--s-3);
+  gap: 10px;
   flex-shrink: 0;
 }
 
-.connect {
-  height: 34px;
-  padding-inline: var(--s-4);
-  border-radius: var(--radius-sm);
-  background: var(--volt);
-  color: #06070a;
-  font-size: var(--text-sm);
+.launchShortcut {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding-inline: 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 13px;
   font-weight: 600;
-  transition: filter var(--dur-fast) var(--ease-out);
+  transition: all var(--dur-fast) var(--ease-out);
+}
+
+.launchShortcut:hover {
+  border-color: rgba(198, 246, 0, 0.45);
+  color: var(--volt);
+  background: rgba(198, 246, 0, 0.07);
+}
+
+.connect {
+  height: 36px;
+  padding-inline: 16px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #d7ff26 0%, #c6f600 60%, #b4e000 100%);
+  color: #050607;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  border: 1px solid rgba(232, 255, 120, 0.6);
+  box-shadow: 0 6px 20px rgba(198, 246, 0, 0.22);
+  transition: transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), filter var(--dur-fast) var(--ease-out);
 }
 
 .connect:hover:not(:disabled) {
-  filter: brightness(1.08);
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+  box-shadow: 0 10px 26px rgba(198, 246, 0, 0.34);
 }
 
 .connect:disabled {
   background: var(--surface);
   color: var(--text-dim);
+  border-color: var(--border);
+  box-shadow: none;
   cursor: not-allowed;
 }
 
-/* Connected: the address is a link to the creator cockpit, not a button that
-   disconnects. A wallet is disconnected from the wallet, and an app that offers
-   to do it teaches people the app controls the connection. */
+.warnBtn {
+  height: 36px;
+  padding-inline: 14px;
+  border-radius: 10px;
+  background: var(--warn);
+  color: #050607;
+  font-size: 12px;
+  font-weight: 800;
+}
+
 .connected {
   display: inline-flex;
   align-items: center;
-  height: 34px;
-  padding-inline: var(--s-4);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-size: var(--text-sm);
+  gap: 8px;
+  height: 36px;
+  padding-inline: 14px;
+  border: 1px solid rgba(198, 246, 0, 0.3);
+  border-radius: 10px;
+  background: rgba(198, 246, 0, 0.07);
+  color: var(--volt);
+  font-family: var(--font-mono);
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  text-decoration: none;
-  transition: background var(--dur-fast) var(--ease-out);
 }
 
-.connected:hover {
-  background: var(--surface-hover);
-}
-
-/*
- * The menu toggle is 44x44 even though the glyph is 18px wide (§227: no tiny
- * icon action). It is hidden entirely on desktop rather than shrunk.
- */
 .toggle {
   display: none;
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-sm);
-  margin-right: -10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
 }
 
 .bars,
@@ -162,14 +195,14 @@
 
 .bars::before { transform: translateY(-6px); }
 .bars::after { transform: translateY(6px); }
-
 .barsOpen { background: transparent; }
 .barsOpen::before { transform: rotate(45deg); }
 .barsOpen::after { transform: rotate(-45deg); }
 
 .mobile {
   border-top: 1px solid var(--border);
-  background: var(--bg-raised);
+  background: rgba(9, 11, 14, 0.96);
+  backdrop-filter: blur(20px);
 }
 
 .mobile ul {
@@ -180,25 +213,25 @@
 .mobileLink {
   display: flex;
   align-items: center;
-  /* 48px: comfortably past the minimum touch target (§227). */
   min-height: 48px;
   padding-inline: var(--s-2);
-  font-size: var(--text-base);
+  font-size: 15px;
+  font-weight: 600;
   color: var(--text-dim);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .mobileLink[aria-current="page"] {
   color: var(--volt);
 }
 
-@media (max-width: 860px) {
+@media (max-width: 920px) {
   .links { display: none; }
   .toggle { display: inline-flex; }
-  .inner { gap: var(--s-4); }
+  .inner { gap: var(--s-3); }
   .brand { margin-right: auto; }
 }
 
-@media (min-width: 861px) {
+@media (min-width: 921px) {
   .mobile { display: none; }
 }

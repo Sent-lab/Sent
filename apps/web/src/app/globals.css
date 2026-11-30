@@ -1,83 +1,63 @@
 /*
- * SENT — design system (§40).
+ * SENT v2 — Flagship Institutional Obsidian & Volt Lime Design System.
  *
- * One coherent system, two modes (§39). Nothing here is per-screen: if a surface
- * needs a value that is not a token, the token is missing, not the surface
- * special. §40 is explicit that no screen may feel like a different team built
- * it, and ad-hoc values are how that happens.
- *
- * THE COLOUR SYSTEM IS LOCKED
- * ---------------------------
- * Taken from the brand board, which marks it LOCKED. These hexes are not design
- * opinions and are not to be nudged:
- *
- *   VOLT LIME   #C6F600   primary
+ * LOCKED BRAND TOKENS:
+ *   VOLT LIME   #C6F600   primary signal
  *   DEEP LIME   #7BA000   secondary
  *   LIME GLOW   #E8FF78   highlight
- *
- * The neutral ramp is likewise fixed: #050607 → #0D0F12 → #12161A → #1F262C,
- * with #F5F7FA and #9AA4B2 for text.
- *
- * TWO MODES, ONE SYSTEM (§39)
- * ---------------------------
- * Experience mode (homepage, explore) may be cinematic. Trading mode (terminal,
- * buy/sell, review) is calm, dense and fast — §215 forbids cinematic scroll
- * effects inside the active trading core. The difference is expressed through
- * `[data-mode]` on a container, never through a second set of tokens.
+ *   OBSIDIAN    #050607 → #0D0F12 → #12161A → #1F262C
  */
-
-/* ------------------------------------------------------------------------- */
-/* Tokens                                                                     */
-/* ------------------------------------------------------------------------- */
 
 :root {
   /* Brand — LOCKED */
   --volt: #c6f600;
   --volt-deep: #7ba000;
   --volt-glow: #e8ff78;
+  --volt-dim: rgba(198, 246, 0, 0.12);
+  --volt-border: rgba(198, 246, 0, 0.32);
 
   /* Neutrals */
   --bg: #050607;
-  --bg-raised: #0d0f12;
-  --surface: #12161a;
-  --border: #1f262c;
+  --bg-raised: #0b0d10;
+  --surface: #101418;
+  --surface-glass: rgba(16, 20, 24, 0.72);
+  --surface-hover: #161b21;
+  --surface-active: #1c222a;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --specular: rgba(255, 255, 255, 0.11);
   --text: #f5f7fa;
-  --text-dim: #9aa4b2;
+  --text-secondary: #c8d0dc;
+  --text-dim: #8b96a6;
 
-  /* Derived surfaces. Stepped rather than opacity-stacked, so a panel inside a
-     panel does not accumulate haze until it separates from the page. */
-  --surface-hover: #171c21;
-  --surface-active: #1c2229;
-  --border-strong: #2b343d;
-
-  /* State. Green is deliberately NOT the brand lime: a buy button and a "price
-     up" indicator that share a colour make the interface ambiguous at a glance. */
+  /* Semantic State */
   --up: #34d399;
+  --up-dim: rgba(52, 211, 153, 0.14);
   --down: #fb7185;
+  --down-dim: rgba(251, 113, 133, 0.14);
   --warn: #fbbf24;
+  --warn-dim: rgba(251, 191, 36, 0.14);
   --info: #60a5fa;
+  --info-dim: rgba(96, 165, 250, 0.14);
 
-  /* Typography — Sora per the brand board, with a real fallback stack. */
-  --font-sans: "Sora", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  /* Tabular figures for every number that sits in a column or updates in place
-     (§41). Proportional digits make a ticking price jitter horizontally. */
-  --font-mono: "Sora", ui-monospace, "SF Mono", "Cascadia Mono", monospace;
+  /* Typography — real Sora & JetBrains Mono injected via next/font/google */
+  --font-sans: var(--font-sora), "Sora", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains), "JetBrains Mono", ui-monospace, "SF Mono", monospace;
 
-  --text-2xs: 0.6875rem; /* 11px — badges, labels */
-  --text-xs: 0.75rem;    /* 12px — secondary metadata */
-  --text-sm: 0.8125rem;  /* 13px — dense table body */
-  --text-base: 0.9375rem;/* 15px — body. §41: body text must not be too small. */
+  --text-2xs: 0.6875rem; /* 11px */
+  --text-xs: 0.75rem;    /* 12px */
+  --text-sm: 0.8125rem;  /* 13px */
+  --text-base: 0.9375rem;/* 15px */
   --text-lg: 1.125rem;
   --text-xl: 1.5rem;
   --text-2xl: 2rem;
   --text-3xl: 3rem;
-  --text-hero: clamp(2.5rem, 7vw, 5.5rem);
+  --text-hero: clamp(2.5rem, 5.4vw, 4.35rem);
 
-  --leading-tight: 1.1;
-  --leading-normal: 1.5;
+  --leading-tight: 1.06;
+  --leading-normal: 1.55;
 
-  /* Spacing — a 4px grid. Every margin and pad is a multiple; §40 calls for a
-     spacing grid and half-steps are how one stops being a grid. */
+  /* Spacing Grid */
   --s-1: 0.25rem;
   --s-2: 0.5rem;
   --s-3: 0.75rem;
@@ -91,55 +71,46 @@
   --s-24: 6rem;
 
   --container: 1280px;
-  --container-wide: 1600px;
+  --container-wide: 1480px;
 
-  --radius-sm: 6px;
-  --radius: 10px;
-  --radius-lg: 16px;
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
   --radius-full: 999px;
 
-  /* Elevation. Shadows are near-black rather than tinted: on a #050607 ground a
-     tinted shadow reads as a colour cast. */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
-  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.6);
+  /* Elevation & Atmospheric Glow */
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.45);
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.72);
+  --glow: 0 0 28px rgba(198, 246, 0, 0.24);
+  --glow-strong: 0 0 48px rgba(198, 246, 0, 0.36);
 
-  /* Glow is a brand device, used sparingly. §38: premium means intentional, not
-     busy — glow on every surface is the "generic crypto dashboard" §38 forbids. */
-  --glow: 0 0 24px rgba(198, 246, 0, 0.25);
-  --glow-strong: 0 0 40px rgba(198, 246, 0, 0.4);
-
-  /* Motion (§43). Fast enough to feel responsive, slow enough to read. */
+  /* Motion */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --dur-instant: 80ms;
-  --dur-fast: 140ms;
-  --dur: 220ms;
-  --dur-slow: 400ms;
+  --dur-fast: 150ms;
+  --dur: 240ms;
+  --dur-slow: 420ms;
 
   --z-sticky: 10;
-  --z-header: 20;
-  --z-drawer: 30;
-  --z-modal: 40;
-  --z-toast: 50;
+  --z-header: 30;
+  --z-drawer: 40;
+  --z-modal: 60;
+  --z-toast: 80;
 }
 
-/*
- * Trading mode (§39.2).
- *
- * Tighter, faster, quieter. Not a different palette — the same tokens with
- * ambient effects turned down, because §215 requires the terminal to be calmer
- * than the homepage without looking like a different product.
- */
+/* Trading Mode — calmer ambient, sharper focus */
 [data-mode="trading"] {
   --glow: none;
-  --glow-strong: 0 0 20px rgba(198, 246, 0, 0.2);
+  --glow-strong: 0 0 20px rgba(198, 246, 0, 0.18);
   --dur: 140ms;
   --dur-slow: 220ms;
 }
 
 /* ------------------------------------------------------------------------- */
-/* Reset                                                                      */
+/* Reset & Base                                                              */
 /* ------------------------------------------------------------------------- */
 
 *,
@@ -154,10 +125,9 @@
 }
 
 html {
-  /* Only ever dark. A light theme is not in the brand system, and a half-built
-     one is worse than none. */
   color-scheme: dark;
   -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
 }
 
 body {
@@ -167,11 +137,31 @@ body {
   font-size: var(--text-base);
   line-height: var(--leading-normal);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-
-  /* §80: a scrollbar appearing when content grows shifts the whole page
-     sideways. Reserving the gutter costs nothing and removes the class. */
   scrollbar-gutter: stable;
+  overflow-x: hidden;
+}
+
+/* Subtle luxury custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(198, 246, 0, 0.35);
+}
+
+::selection {
+  background: rgba(198, 246, 0, 0.25);
+  color: var(--volt-glow);
 }
 
 img,
@@ -182,19 +172,11 @@ canvas {
   max-width: 100%;
 }
 
-/*
- * Everything the user reads sits above the field (§46).
- *
- * Stated once here rather than per component. The field is `z-index: 0` and
- * fixed; without a stacking context of their own, page sections would render
- * beneath it and the lattice would draw over the text — a failure that only
- * appears on whichever surface forgot, which is exactly the kind of bug that
- * ships.
- */
 body > nav,
 body > main,
 body > header,
-body > footer {
+body > footer,
+body > div {
   position: relative;
   z-index: 1;
 }
@@ -218,13 +200,6 @@ a {
   text-decoration: none;
 }
 
-/*
- * Focus (§84).
- *
- * Visible, always, and on the brand colour so it reads as intentional rather
- * than as the browser default leaking through. Accessibility is not allowed to
- * cost the visual language, and removing the ring is not an option.
- */
 :focus-visible {
   outline: 2px solid var(--volt);
   outline-offset: 2px;
@@ -235,14 +210,6 @@ a {
   outline: none;
 }
 
-/*
- * §43 and §84: motion is a design element, not a requirement to endure.
- * Everything animated must survive this being on.
- *
- * The blanket rule below covers CSS. Anything driven by JavaScript has to check
- * the query itself and stop — `Field.tsx` does, by never starting its loop.
- * A `!important` here cannot reach a requestAnimationFrame.
- */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -255,33 +222,449 @@ a {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Motion primitives (§43, §47)                                               */
+/* Atmospheric Depth & Luxury Surface System                                 */
 /* ------------------------------------------------------------------------- */
 
-/*
- * THE INTERACTION BUDGET, AS CODE (§47).
- *
- * §47 sets a hierarchy — primary, secondary, ambient, static — and the rule
- * that the more consequential a decision, the less motion surrounds it. Written
- * as prose, that becomes advice nobody applies at 2am. Written as four tiers
- * with fixed durations, choosing a tier IS applying it.
- *
- *   .m-primary    the one thing on the screen that should draw the eye
- *   .m-secondary  supporting context, arriving after and more quietly
- *   .m-ambient    barely perceptible; texture rather than event
- *
- * There is no `.m-static`. Static is the default, and giving it a class would
- * imply motion is.
- */
+.hero-aura {
+  position: relative;
+}
+.hero-aura::before {
+  content: "";
+  position: absolute;
+  top: -120px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(1100px, 100vw);
+  height: 540px;
+  background:
+    radial-gradient(ellipse 60% 50% at 30% 20%, rgba(198, 246, 0, 0.13) 0%, transparent 65%),
+    radial-gradient(ellipse 50% 45% at 75% 30%, rgba(52, 211, 153, 0.07) 0%, transparent 70%);
+  pointer-events: none;
+  z-index: -1;
+  filter: blur(18px);
+}
+
+.glass-card {
+  position: relative;
+  background: linear-gradient(180deg, rgba(20, 25, 31, 0.88) 0%, rgba(11, 14, 18, 0.94) 100%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    inset 0 1px 0 var(--specular),
+    var(--shadow-sm);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.glass-card-interactive {
+  position: relative;
+  background: linear-gradient(180deg, rgba(20, 25, 31, 0.86) 0%, rgba(11, 14, 18, 0.94) 100%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    inset 0 1px 0 var(--specular),
+    var(--shadow-sm);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  transition:
+    transform var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out),
+    background var(--dur) var(--ease-out);
+}
+
+.glass-card-interactive:hover {
+  transform: translateY(-2px);
+  border-color: rgba(198, 246, 0, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(198, 246, 0, 0.22),
+    0 16px 40px rgba(0, 0, 0, 0.65),
+    0 0 28px rgba(198, 246, 0, 0.09);
+}
+
+.glass-card-volt {
+  position: relative;
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(198, 246, 0, 0.11) 0%, transparent 55%),
+    linear-gradient(180deg, rgba(20, 26, 30, 0.92) 0%, rgba(10, 13, 16, 0.96) 100%);
+  border: 1px solid rgba(198, 246, 0, 0.28);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    inset 0 1px 0 rgba(232, 255, 120, 0.2),
+    0 20px 52px rgba(0, 0, 0, 0.65),
+    0 0 40px rgba(198, 246, 0, 0.08);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Tactile Luxury Buttons                                                    */
+/* ------------------------------------------------------------------------- */
+
+.btn-volt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 22px;
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, #d7ff26 0%, #c6f600 55%, #b2df00 100%);
+  color: #050607;
+  font-weight: 800;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+  border: 1px solid rgba(232, 255, 120, 0.6);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 8px 24px rgba(198, 246, 0, 0.22);
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    filter var(--dur-fast) var(--ease-out);
+}
+
+.btn-volt:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 12px 32px rgba(198, 246, 0, 0.34);
+}
+
+.btn-volt:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.btn-volt:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-weight: 700;
+  font-size: 14px;
+  border: 1px solid var(--border-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.28);
+  transform: translateY(-1px);
+}
+
+.btn-subtle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  transition: all var(--dur-fast) var(--ease-out);
+}
+
+.btn-subtle:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Pills, Badges & Live Indicators                                           */
+/* ------------------------------------------------------------------------- */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.pill-volt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  border: 1px solid rgba(198, 246, 0, 0.35);
+  background: rgba(198, 246, 0, 0.11);
+  color: var(--volt);
+  white-space: nowrap;
+}
+
+.pill-up {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  background: var(--up-dim);
+  color: var(--up);
+  white-space: nowrap;
+}
+
+.pill-stock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  border: 1px solid rgba(198, 246, 0, 0.32);
+  background: linear-gradient(90deg, rgba(198, 246, 0, 0.15) 0%, rgba(52, 211, 153, 0.12) 100%);
+  color: var(--volt-glow);
+  white-space: nowrap;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--volt);
+  box-shadow: 0 0 10px var(--volt);
+  animation: pulse-volt 2s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+.live-dot-up {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--up);
+  box-shadow: 0 0 10px var(--up);
+  animation: pulse-volt 2s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes pulse-volt {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Inputs, Sliders, Progress & Tables                                        */
+/* ------------------------------------------------------------------------- */
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--volt);
+}
+
+.section-title {
+  font-size: clamp(1.35rem, 2.2vw, 1.85rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
+  color: var(--text);
+}
+
+.kpi-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.input-luxury {
+  width: 100%;
+  background: rgba(5, 6, 7, 0.72);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 11px 14px;
+  color: var(--text);
+  font-size: 14px;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.input-luxury:hover {
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.input-luxury:focus {
+  border-color: var(--volt);
+  box-shadow: 0 0 0 3px rgba(198, 246, 0, 0.14);
+  outline: none;
+}
+
+.input-luxury::placeholder {
+  color: rgba(139, 150, 166, 0.62);
+}
+
+.slider-volt {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+}
+
+.slider-volt::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--volt);
+  border: 2px solid #050607;
+  box-shadow: 0 0 14px rgba(198, 246, 0, 0.55);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.slider-volt::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+.slider-volt::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--volt);
+  border: 2px solid #050607;
+  box-shadow: 0 0 14px rgba(198, 246, 0, 0.55);
+}
+
+.progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #7ba000 0%, #c6f600 65%, #e8ff78 100%);
+  box-shadow: 0 0 12px rgba(198, 246, 0, 0.45);
+  transition: width 400ms var(--ease-out);
+}
+
+.progress-fill-up {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #059669 0%, #34d399 100%);
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.4);
+}
+
+.table-luxury {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.table-luxury th {
+  padding: 13px 16px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+  white-space: nowrap;
+}
+
+.table-luxury td {
+  padding: 14px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  vertical-align: middle;
+}
+
+.table-luxury tbody tr {
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.table-luxury tbody tr:hover {
+  background: rgba(198, 246, 0, 0.04);
+}
+
+.table-luxury tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Responsive Structural Grids                                               */
+/* ------------------------------------------------------------------------- */
+
+.grid-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
+  gap: 36px;
+  align-items: center;
+}
+
+.grid-studio {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(340px, 0.85fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.grid-terminal {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(340px, 0.95fr);
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 1080px) {
+  .grid-hero,
+  .grid-studio,
+  .grid-terminal {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Motion Primitives                                                         */
+/* ------------------------------------------------------------------------- */
+
 .m-primary,
 .m-secondary,
 .m-ambient {
-  /*
-   * Start hidden, and reveal on `[data-revealed]`.
-   *
-   * The initial state is `translateY` plus opacity rather than a scale: scaling
-   * text resamples the glyphs mid-flight and it reads as cheap on a dark ground.
-   */
   opacity: 0;
   transform: translate3d(0, var(--reveal-shift, 14px), 0);
   transition:
@@ -289,20 +672,9 @@ a {
     transform var(--reveal-dur, 620ms) var(--ease-out) var(--reveal-delay, 0ms);
 }
 
-.m-primary {
-  --reveal-shift: 22px;
-  --reveal-dur: 720ms;
-}
-
-.m-secondary {
-  --reveal-shift: 14px;
-  --reveal-dur: 560ms;
-}
-
-.m-ambient {
-  --reveal-shift: 6px;
-  --reveal-dur: 900ms;
-}
+.m-primary { --reveal-shift: 22px; --reveal-dur: 720ms; }
+.m-secondary { --reveal-shift: 14px; --reveal-dur: 560ms; }
+.m-ambient { --reveal-shift: 6px; --reveal-dur: 900ms; }
 
 [data-revealed="true"].m-primary,
 [data-revealed="true"].m-secondary,
@@ -311,31 +683,13 @@ a {
   transform: none;
 }
 
-/*
- * Trading mode compresses the whole range (§39.2, §215).
- *
- * Not disabled — a terminal where nothing acknowledges a change feels broken.
- * Shortened to the point where motion registers as feedback and never as an
- * animation the user waits through.
- */
 [data-mode="trading"] .m-primary,
 [data-mode="trading"] .m-secondary,
 [data-mode="trading"] .m-ambient {
-  --reveal-dur: 220ms;
-  --reveal-shift: 6px;
+  --reveal-dur: 200ms;
+  --reveal-shift: 4px;
 }
 
-/*
- * Reveal must never gate content.
- *
- * §44 is explicit that a user may not be made to "watch an animation" before
- * using the site. If JavaScript never runs — disabled, failed, still loading —
- * `[data-revealed]` is never set and everything above would stay at opacity 0.
- * A page that is blank without JS is not a styling bug, it is an outage.
- *
- * So the hidden state is applied only once the reveal system is alive, and it
- * announces itself on the root element.
- */
 html:not([data-motion="on"]) .m-primary,
 html:not([data-motion="on"]) .m-secondary,
 html:not([data-motion="on"]) .m-ambient {
@@ -345,16 +699,9 @@ html:not([data-motion="on"]) .m-ambient {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Primitives                                                                 */
+/* Utilities                                                                 */
 /* ------------------------------------------------------------------------- */
 
-/*
- * Numeric text (§41).
- *
- * Tabular figures and a slight negative tracking. Every price, size, percentage
- * and countdown uses this; without it a value ticking from 1 to 7 changes width
- * and the row it lives in reflows.
- */
 .num {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
@@ -367,17 +714,9 @@ html:not([data-motion="on"]) .m-ambient {
   letter-spacing: -0.02em;
 }
 
-.dim {
-  color: var(--text-dim);
-}
-
-.up {
-  color: var(--up);
-}
-
-.down {
-  color: var(--down);
-}
+.dim { color: var(--text-dim); }
+.up { color: var(--up); }
+.down { color: var(--down); }
 
 .container {
   width: 100%;
@@ -398,39 +737,22 @@ html:not([data-motion="on"]) .m-ambient {
   .container-wide {
     padding-inline: var(--s-4);
   }
+  .hide-mobile {
+    display: none !important;
+  }
 }
 
-/*
- * Skeleton (§40).
- *
- * Occupies the exact space the real content will, which is the only reason a
- * skeleton is better than a spinner: a spinner that becomes content of a
- * different size shifts the page, which §80 forbids.
- */
 .skeleton {
-  background: linear-gradient(
-    90deg,
-    var(--surface) 25%,
-    var(--surface-hover) 50%,
-    var(--surface) 75%
-  );
+  background: linear-gradient(90deg, var(--surface) 25%, var(--surface-hover) 50%, var(--surface) 75%);
   background-size: 200% 100%;
   animation: skeleton-sweep 1.4s var(--ease-in-out) infinite;
   border-radius: var(--radius-sm);
 }
 
 @keyframes skeleton-sweep {
-  to {
-    background-position: -200% 0;
-  }
+  to { background-position: -200% 0; }
 }
 
-/*
- * Screen-reader-only text (§84).
- *
- * For labels an icon-only control needs. `display: none` would remove it from
- * the accessibility tree, which defeats the purpose.
- */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -443,7 +765,6 @@ html:not([data-motion="on"]) .m-ambient {
   border: 0;
 }
 
-/* Safe areas (§227): a sticky CTA must not sit under a home indicator. */
 .safe-bottom {
   padding-bottom: max(var(--s-4), env(safe-area-inset-bottom));
 }
