@@ -5,7 +5,6 @@ import { Nav } from "../components/Nav.tsx";
 import { Footer } from "../components/Footer.tsx";
 import { AmbientBackdrop } from "../components/AmbientBackdrop.tsx";
 import { Field } from "../components/Field.tsx";
-import { Reveal } from "../components/Reveal.tsx";
 import "./globals.css";
 import type { JSX } from "react";
 
@@ -52,8 +51,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }):
     <html lang="en" className={`${sora.variable} ${jetbrains.variable}`}>
       <body>
         <AmbientBackdrop />
-        <Field energy={0.65} />
-        <Reveal />
+        <Field energy={0.5} />
         <TelemetryBar />
         <Nav />
         <main style={{ minHeight: "calc(100vh - 100px)", paddingBottom: "88px" }}>{children}</main>

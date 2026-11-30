@@ -2,7 +2,6 @@
 
 /**
  * SENT v2 — realtime WebSocket client for Elysium (99901).
- * Derives `wss://<host>/ws` automatically in production when NEXT_PUBLIC_REALTIME_URL is unset.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -10,7 +9,7 @@ import type { Channel, ClientMessage, FreshnessEnvelope, ServerMessage } from "@
 
 export function resolveRealtimeUrl(): string {
   if (process.env.NEXT_PUBLIC_REALTIME_URL) return process.env.NEXT_PUBLIC_REALTIME_URL;
-  if (typeof window !== "undefined" && window.location.hostname !== "localhost") {
+  if (typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     return `${proto}//${window.location.host}/ws`;
   }
@@ -26,6 +25,7 @@ export interface LiveState {
 }
 
 const BACKOFF = [500, 1_000, 2_000, 5_000, 10_000] as const;
+const DEGRADED_CODES = new Set(["REPLAY_WINDOW_EXCEEDED", "REPLAY_TOO_LARGE", "MESSAGES_DROPPED", "REPLAY_UNAVAILABLE"]);
 
 export function useLive(channels: readonly Channel[]): LiveState {
   const [connection, setConnection] = useState<ConnectionState>("connecting");
@@ -37,14 +37,31 @@ export function useLive(channels: readonly Channel[]): LiveState {
   const key = JSON.stringify(channels);
 
   useEffect(() => {
+    lastBlock.current = null;
+    attempt.current = 0;
+    setMessages([]);
+
     let socket: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
 
+    const scheduleReconnect = (): void => {
+      if (disposed) return;
+      setConnection("closed");
+      const wait = BACKOFF[Math.min(attempt.current, BACKOFF.length - 1)] ?? 5_000;
+      attempt.current += 1;
+      timer = setTimeout(connect, wait);
+    };
+
     const connect = (): void => {
       if (disposed) return;
       setConnection((c) => (c === "degraded" ? "degraded" : "connecting"));
-      socket = new WebSocket(resolveRealtimeUrl());
+      try {
+        socket = new WebSocket(resolveRealtimeUrl());
+      } catch {
+        scheduleReconnect();
+        return;
+      }
 
       socket.onopen = () => {
         if (disposed) return;
@@ -68,19 +85,19 @@ export function useLive(channels: readonly Channel[]): LiveState {
         }
         if ("freshness" in msg && msg.freshness) setFreshness(msg.freshness);
         if ("blockNumber" in msg && typeof msg.blockNumber === "string") lastBlock.current = msg.blockNumber;
-        if (msg.type === "error" && msg.code === "REPLAY_UNAVAILABLE") {
+        if (msg.type === "error" && DEGRADED_CODES.has(msg.code)) {
           setConnection("degraded");
           return;
         }
         setMessages((prev) => [msg, ...prev].slice(0, 100));
       };
 
+      socket.onerror = () => {
+        // onclose handles reconnect backoff
+      };
+
       socket.onclose = () => {
-        if (disposed) return;
-        setConnection("closed");
-        const wait = BACKOFF[Math.min(attempt.current, BACKOFF.length - 1)];
-        attempt.current += 1;
-        timer = setTimeout(connect, wait);
+        scheduleReconnect();
       };
     };
 

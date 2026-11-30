@@ -35,10 +35,11 @@
  * version of this file that no longer exists.
  */
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
+import { formatUnits } from "viem";
 
-import { formatQuoteCompact, formatQuoteFixed } from "../lib/format.ts";
+import { formatQuoteFixed } from "../lib/format.ts";
 import {
   buildScale,
   TIMEFRAMES,
@@ -98,6 +99,11 @@ export function Chart({
   const [showVolume, setShowVolume] = useState(true);
   const [viewport, setViewport] = useState<Viewport>({ offset: 0, count: 0 });
   const dragFrom = useRef<{ x: number; offset: number } | null>(null);
+
+  useEffect(() => {
+    setViewport({ offset: 0, count: 0 });
+    setHover(null);
+  }, [intervalSeconds]);
 
   /*
    * The visible slice.
@@ -163,33 +169,33 @@ export function Chart({
 
       const x = ((event.clientX - box.left) / box.width) * VIEW_W;
       const plotW = VIEW_W - PAD_L - PAD_R;
-      const index = Math.floor(((x - PAD_L) / plotW) * shown.length);
+      const slot = Math.min(plotW / Math.max(1, shown.length), 24);
+      const left = PAD_L + (plotW - slot * shown.length);
+      const index = Math.floor((x - left) / slot);
 
-      // Bounded by the VISIBLE slice, not the whole series: the index addresses
-      // `shown`, and a hover past its end reads an undefined bar.
       setHover(index >= 0 && index < shown.length ? index : null);
     },
     [shown.length, scale, view.count, view.offset, candles.length],
   );
 
-  /**
-   * Wheel to zoom, about the bar under the pointer.
-   *
-   * Not passive: the page must not scroll while the pointer is over the chart,
-   * or a zoom gesture takes the chart off screen with it.
-   */
-  const onWheel = useCallback(
-    (event: React.WheelEvent<SVGSVGElement>) => {
-      if (candles.length === 0) return;
+  // Native non-passive wheel listener so zoom prevents page scroll cleanly without console errors.
+  const wheelStateRef = useRef({ view, hover, len: candles.length });
+  wheelStateRef.current = { view, hover, len: candles.length };
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const handleWheel = (event: WheelEvent): void => {
+      const st = wheelStateRef.current;
+      if (st.len === 0) return;
       event.preventDefault();
-
-      const focus = view.offset + (hover ?? Math.floor(view.count / 2));
+      const focus = st.view.offset + (st.hover ?? Math.floor(st.view.count / 2));
       const factor = event.deltaY > 0 ? 1.25 : 0.8;
-
-      setViewport(zoomWindow(view, candles.length, factor, focus));
-    },
-    [view, hover, candles.length],
-  );
+      setViewport(zoomWindow(st.view, st.len, factor, focus));
+    };
+    svg.addEventListener("wheel", handleWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", handleWheel);
+  }, [scale !== null]);
 
   const onPointerDown = useCallback(
     (event: React.PointerEvent<SVGSVGElement>) => {
@@ -286,7 +292,7 @@ export function Chart({
             ref={svgRef}
             className={styles.svg}
             viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-            preserveAspectRatio="none"
+            preserveAspectRatio="xMidYMid meet"
             role="img"
             aria-label={`${mode === "PRICE" ? "Price" : "Market cap"} chart, ${shown.length} of ${candles.length} bars`}
             onPointerMove={onMove}
@@ -294,14 +300,13 @@ export function Chart({
               setHover(null);
               dragFrom.current = null;
             }}
-            onWheel={onWheel}
             onPointerDown={onPointerDown}
             onPointerUp={onPointerUp}
           >
             {/* Horizontal guides at the axis ticks, so the eye can carry a level
                 across without a crosshair. */}
-            {scale.ticks.map((tick) => (
-              <g key={tick.value.toString()}>
+            {scale.ticks.map((tick, idx) => (
+              <g key={`${idx}-${tick.value.toString()}`}>
                 <line
                   className={styles.grid}
                   x1={PAD_L}
@@ -417,7 +422,7 @@ export function Chart({
                   x={VIEW_W - PAD_R + 6}
                   y={scale.y(BigInt(last.c)) + 3}
                 >
-                  {formatQuoteFixed(BigInt(last.c))}
+                  {formatCompactWad(BigInt(last.c))}
                 </text>
               </g>
             )}
@@ -437,7 +442,7 @@ export function Chart({
               <Row label="H" value={price(active.h, quoteDecimals)} />
               <Row label="L" value={price(active.l, quoteDecimals)} />
               <Row label="C" value={price(active.c, quoteDecimals)} />
-              <Row label="Vol" value={`${formatQuoteCompact(BigInt(active.v))} ${quoteSymbol}`} />
+              <Row label="Vol" value={`${formatVolumeCompact(BigInt(active.v), quoteDecimals)} ${quoteSymbol}`} />
               <Row label="Trades" value={String(active.n)} />
             </dl>
           </div>
@@ -456,9 +461,29 @@ function Row({ label, value }: { label: string; value: string }): JSX.Element {
   );
 }
 
-function price(raw: string, decimals: number): string {
+function price(raw: string, _decimals: number): string {
   const value = BigInt(raw);
   return formatQuoteFixed(value);
+}
+
+function formatCompactWad(raw: bigint): string {
+  const num = Number(formatUnits(raw, 18));
+  if (!Number.isFinite(num) || num === 0) return "0";
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(2)}K`;
+  if (num >= 1) return num.toFixed(3);
+  if (num >= 0.0001) return num.toFixed(5);
+  return num.toExponential(2);
+}
+
+function formatVolumeCompact(raw: bigint, decimals: number): string {
+  const num = Number(formatUnits(raw, decimals));
+  if (!Number.isFinite(num) || num === 0) return "0";
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(2)}K`;
+  if (num >= 1) return num.toFixed(2);
+  if (num >= 0.0001) return num.toFixed(4);
+  return "<0.0001";
 }
 
 /**

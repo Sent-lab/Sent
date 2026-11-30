@@ -19,11 +19,25 @@ const EMPTY: TokenMetadata = {
   telegram: null,
 };
 
-function safeUrl(val: unknown): string | null {
+function safeImageUrl(val: unknown): string | null {
   if (typeof val !== "string") return null;
   const trimmed = val.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith("https://") || trimmed.startsWith("http://") || trimmed.startsWith("data:image/")) {
+  if (
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("http://") ||
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
+function safeLinkUrl(val: unknown): string | null {
+  if (typeof val !== "string") return null;
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
     return trimmed;
   }
   return null;
@@ -34,8 +48,8 @@ export function parseTokenMetadata(uri: string | null | undefined): TokenMetadat
   const trimmed = uri.trim();
   if (!trimmed) return EMPTY;
 
-  if (trimmed.startsWith("data:image/") || /\.(png|jpg|jpeg|webp|gif|svg)(\?.*)?$/i.test(trimmed)) {
-    return { ...EMPTY, image: safeUrl(trimmed) };
+  if (trimmed.startsWith("data:image/") || /\.(png|jpg|jpeg|webp|gif)(\?.*)?$/i.test(trimmed)) {
+    return { ...EMPTY, image: safeImageUrl(trimmed) };
   }
 
   let jsonText: string | null = null;
@@ -60,11 +74,11 @@ export function parseTokenMetadata(uri: string | null | undefined): TokenMetadat
   try {
     const parsed = JSON.parse(jsonText) as Record<string, unknown>;
     return {
-      image: safeUrl(parsed.image),
+      image: safeImageUrl(parsed.image),
       description: typeof parsed.description === "string" && parsed.description.trim() ? parsed.description.trim() : null,
-      twitter: safeUrl(parsed.twitter),
-      website: safeUrl(parsed.website),
-      telegram: safeUrl(parsed.telegram),
+      twitter: safeLinkUrl(parsed.twitter),
+      website: safeLinkUrl(parsed.website),
+      telegram: safeLinkUrl(parsed.telegram),
     };
   } catch {
     return EMPTY;

@@ -70,7 +70,8 @@
 .plot {
   position: relative;
   flex: 1;
-  min-height: 0;
+  min-height: 360px;
+  height: 360px;
   display: flex;
 }
 
