@@ -1,9 +1,20 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import type { JSX } from "react";
 import { getCandles, getConfig, getMarket, getSwaps } from "../../../lib/api.ts";
 import { TerminalWorkspace } from "../../../components/TerminalWorkspace.tsx";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ address: string }>;
+}): Promise<Metadata> {
+  const { address } = await params;
+  const market = await getMarket(address);
+  return { title: market ? `$${market.symbol} (${market.name})` : "Token Terminal" };
+}
 
 export default async function TokenTerminalPage({
   params,

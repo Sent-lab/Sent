@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { formatUnits } from "viem";
 import {
@@ -11,6 +12,7 @@ import { truncateAddress } from "../../lib/format.ts";
 import { RewardsPreview } from "../../components/RewardsPreview.tsx";
 import type { JSX } from "react";
 
+export const metadata: Metadata = { title: "$SENT Flywheel" };
 export const dynamic = "force-dynamic";
 
 const DEPLOYMENT = SENT_DEPLOYMENTS[ELYSIUM_MAINNET_CHAIN_ID]!;

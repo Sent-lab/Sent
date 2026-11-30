@@ -1,7 +1,9 @@
+import type { Metadata } from "next";
 import type { JSX } from "react";
 import { getConfig } from "../../lib/api.ts";
 import { LaunchStudioForm } from "../../components/LaunchStudioForm.tsx";
 
+export const metadata: Metadata = { title: "Launch" };
 export const dynamic = "force-dynamic";
 
 export default async function CreatePage({

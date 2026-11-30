@@ -1,8 +1,10 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { getMarkets } from "../../lib/api.ts";
 import { ExploreBoard } from "../../components/ExploreBoard.tsx";
 import type { JSX } from "react";
 
+export const metadata: Metadata = { title: "Markets" };
 export const dynamic = "force-dynamic";
 
 export default async function ExplorePage({

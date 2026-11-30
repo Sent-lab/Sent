@@ -25,16 +25,16 @@ const jetbrains = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "SENT — Institutional V4 Launchpad & On-Chain Stock Vaults on Elysium",
-    template: "%s — SENT",
+    default: "SENT — Elysium Launchpad",
+    template: "%s · SENT",
   },
   description:
-    "Zero-fee Uniswap V4 direct-to-pool token launchpad on Kinetiq Elysium (99901) with 100% on-chain streaming Stock Dividends (wNVDAx, wSPYx, EQTSLA), Buyback & Burn, and the 50/30/20 $SENT flywheel.",
+    "Launch tokens in HYPE on Kinetiq Elysium with permanently locked liquidity, customizable swap tax, on-chain Stock Dividends (wNVDAx, wSPYx, EQTSLA), and the 50/30/20 $SENT burn flywheel.",
   applicationName: "SENT",
   openGraph: {
-    title: "SENT — Institutional V4 Launchpad & On-Chain Stock Vaults on Elysium",
+    title: "SENT — Elysium Launchpad",
     description:
-      "Launch on Kinetiq Elysium (99901) with native HYPE, permanently locked V4 liquidity, and live on-chain tokenized stock dividends.",
+      "Launch memes in HYPE. Reward holders in real Stocks on Kinetiq Elysium.",
     siteName: "SENT",
     type: "website",
   },
