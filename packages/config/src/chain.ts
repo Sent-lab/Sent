@@ -194,15 +194,15 @@ export interface SentDeployment {
   readonly sentToken: `0x${string}` | null;
 }
 
-/** Populated after broadcast of DeployElysium.s.sol and LaunchSentOfficial.s.sol. */
+/** Live SENT v2 deployments (Elysium 99901 deployed at blocks 13,307,707..13,307,849). */
 export const SENT_DEPLOYMENTS: Record<number, SentDeployment> = {
   [ELYSIUM_MAINNET_CHAIN_ID]: {
     chainId: ELYSIUM_MAINNET_CHAIN_ID,
-    factory: null,
-    hook: null,
-    router: null,
-    protocolFeeVault: null,
-    vaultImplementation: null,
+    factory: "0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7",
+    hook: "0x2709627671f0E3E791e1296738b54f7e06046acc",
+    router: "0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D",
+    protocolFeeVault: "0x0B2cDEE782bBea1e812c50a23567C430F9067246",
+    vaultImplementation: "0xf6347859cC23ccdc8cDB5761E0CEC25A05B2102D",
     sentToken: null,
   },
   [ELYSIUM_TESTNET_CHAIN_ID]: {
