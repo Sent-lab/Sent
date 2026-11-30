@@ -40,10 +40,10 @@ console.log("=".repeat(74));
 console.log("\n--- 1. State classification ------------------------------------------");
 
 check("fully caught up reads LIVE", classifyFreshness(0, true) === "LIVE");
-check("a block or two behind is still LIVE", classifyFreshness(2, true) === "LIVE");
-check("a small lag reads SYNCING", classifyFreshness(5, true) === "SYNCING");
-check("a larger lag reads DELAYED", classifyFreshness(30, true) === "DELAYED");
-check("a severe lag reads STALE", classifyFreshness(500, true) === "STALE");
+check("normal Elysium poll lag reads LIVE", classifyFreshness(25, true) === "LIVE");
+check("a moderate lag reads SYNCING", classifyFreshness(80, true) === "SYNCING");
+check("a larger lag reads DELAYED", classifyFreshness(300, true) === "DELAYED");
+check("a severe lag reads STALE", classifyFreshness(700, true) === "STALE");
 
 // A disconnected client must never be told the data is live, however fresh the
 // last snapshot was: it has no way to learn about the next trade.

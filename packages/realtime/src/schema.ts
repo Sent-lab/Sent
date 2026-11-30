@@ -336,7 +336,7 @@ export interface PingMessage {
 // Freshness derivation
 // ---------------------------------------------------------------------------
 
-/** Thresholds in blocks. Tuned once HyperEVM block time is measured (V-15). */
+/** Thresholds in blocks calibrated for Kinetiq Elysium (~108 ms blocks, ~9.25 blocks/s). */
 export interface FreshnessThresholds {
   readonly syncingAbove: number;
   readonly delayedAbove: number;
@@ -344,9 +344,9 @@ export interface FreshnessThresholds {
 }
 
 export const DEFAULT_THRESHOLDS: FreshnessThresholds = {
-  syncingAbove: 2,
-  delayedAbove: 10,
-  staleAbove: 60,
+  syncingAbove: 45,  // ~5s behind head (4 conf + poll cadence)
+  delayedAbove: 150, // ~16s behind head
+  staleAbove: 600,   // ~65s behind head
 };
 
 /**
