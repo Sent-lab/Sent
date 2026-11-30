@@ -182,8 +182,9 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
                 buildFlushVaultIntent({
                   chainId: config.chainId,
                   vault: market.vault!,
-                  minBuybackOut: 0n,
-                  minRewardOut: 0n,
+                  minBuybackOut: market.buybackBurnBps > 0 ? 1n : 0n,
+                  minRewardOut:
+                    market.holderBps > 0 && market.rewardToken.toLowerCase() !== market.quote.toLowerCase() ? 1n : 0n,
                 }),
               )
             }

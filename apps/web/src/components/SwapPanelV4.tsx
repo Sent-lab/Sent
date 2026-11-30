@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
-import { parseUnits } from "viem";
-import { NATIVE_HYPE_ADDRESS } from "@sent/config";
+import { useEffect, useMemo, useState } from "react";
+import { createPublicClient, formatUnits, http, parseUnits } from "viem";
+import { ELYSIUM_MAINNET_RPC, ELYSIUM_TESTNET_CHAIN_ID, ELYSIUM_TESTNET_RPC, NATIVE_HYPE_ADDRESS } from "@sent/config";
+import { sentRouterAbi } from "@sent/contracts";
 import { buildApproveIntent, buildSwapIntent, type TransactionIntent } from "@sent/sdk";
 import type { AppConfig, MarketView } from "../lib/api.ts";
 import { ReviewCalldataModal } from "./ReviewCalldataModal.tsx";
@@ -13,9 +14,14 @@ interface Props {
   readonly config: AppConfig;
 }
 
+const SLIPPAGE_PRESETS = [100, 300, 500] as const;
+
 export function SwapPanelV4({ market, config }: Props): JSX.Element {
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
   const [amount, setAmount] = useState("1");
+  const [slippageBps, setSlippageBps] = useState<number>(300);
+  const [quotedOut, setQuotedOut] = useState<bigint | null>(null);
+  const [quoting, setQuoting] = useState(false);
   const [intent, setIntent] = useState<TransactionIntent | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -23,15 +29,70 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
   const inSymbol = isBuy ? market.quoteSymbol : market.symbol;
   const outSymbol = isBuy ? market.symbol : market.quoteSymbol;
   const inDecimals = isBuy ? market.quoteDecimals : 18;
+  const outDecimals = isBuy ? 18 : market.quoteDecimals;
   const isNativeIn = isBuy && market.quote.toLowerCase() === NATIVE_HYPE_ADDRESS;
+  const zeroForOne = isBuy ? !market.tokenIs0 : market.tokenIs0;
 
-  const poolKey = {
-    currency0: market.tokenIs0 ? market.token : market.quote,
-    currency1: market.tokenIs0 ? market.quote : market.token,
-    fee: 0,
-    tickSpacing: 200,
-    hooks: config.contracts.hook ?? ("0x0000000000000000000000000000000000000000" as `0x${string}`),
-  };
+  const poolKey = useMemo(
+    () => ({
+      currency0: market.tokenIs0 ? market.token : market.quote,
+      currency1: market.tokenIs0 ? market.quote : market.token,
+      fee: 0,
+      tickSpacing: 200,
+      hooks: config.contracts.hook ?? ("0x0000000000000000000000000000000000000000" as `0x${string}`),
+    }),
+    [market.tokenIs0, market.token, market.quote, config.contracts.hook],
+  );
+
+  // Live on-chain V4 quote via SentRouter.quoteExactIn so minAmountOut enforces real slippage protection
+  useEffect(() => {
+    const router = config.contracts.router;
+    if (!router) return;
+    let rawIn: bigint;
+    try {
+      rawIn = parseUnits(amount.trim() || "0", inDecimals);
+    } catch {
+      setQuotedOut(null);
+      return;
+    }
+    if (rawIn <= 0n) {
+      setQuotedOut(null);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setQuoting(true);
+      const rpcUrl = config.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
+      const client = createPublicClient({ transport: http(rpcUrl) });
+      void client
+        .simulateContract({
+          address: router,
+          abi: sentRouterAbi,
+          functionName: "quoteExactIn",
+          args: [poolKey, zeroForOne, rawIn],
+        })
+        .then(({ result }) => {
+          if (!cancelled) setQuotedOut(result[0]);
+        })
+        .catch(() => {
+          if (!cancelled) setQuotedOut(null);
+        })
+        .finally(() => {
+          if (!cancelled) setQuoting(false);
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [amount, inDecimals, zeroForOne, poolKey, config.contracts.router, config.chainId]);
+
+  const minOut =
+    quotedOut !== null && quotedOut > 0n
+      ? (quotedOut * BigInt(10_000 - slippageBps)) / 10_000n || 1n
+      : 1n;
 
   const handleAction = (kind: "APPROVE" | "SWAP") => {
     setError(null);
@@ -70,10 +131,10 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
         chainId: config.chainId,
         router: config.contracts.router,
         poolKey,
-        zeroForOne: isBuy ? !market.tokenIs0 : market.tokenIs0,
+        zeroForOne,
         isBuy,
         amountIn: rawIn,
-        minAmountOut: 1n,
+        minAmountOut: minOut,
         deadline: BigInt(Math.floor(Date.now() / 1000) + 300),
         inputSymbol: inSymbol,
         outputSymbol: outSymbol,
@@ -142,6 +203,40 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
           }}
         />
       </label>
+
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", color: "var(--text-dim)" }}>
+        <span>
+          Est. Receive:{" "}
+          <strong style={{ color: "var(--text)", fontVariantNumeric: "tabular-nums" }}>
+            {quoting
+              ? "Quoting..."
+              : quotedOut !== null
+                ? `${Number(formatUnits(quotedOut, outDecimals)).toLocaleString("en-US", { maximumFractionDigits: 4 })} ${outSymbol}`
+                : `— ${outSymbol}`}
+          </strong>
+        </span>
+        <span style={{ display: "inline-flex", gap: "4px", alignItems: "center" }}>
+          {SLIPPAGE_PRESETS.map((bps) => (
+            <button
+              key={bps}
+              type="button"
+              onClick={() => setSlippageBps(bps)}
+              style={{
+                padding: "3px 6px",
+                borderRadius: "6px",
+                border: "1px solid var(--border-strong)",
+                background: slippageBps === bps ? "var(--volt-dim)" : "transparent",
+                color: slippageBps === bps ? "var(--volt)" : "var(--text-dim)",
+                fontSize: "11px",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              {(bps / 100).toFixed(0)}%
+            </button>
+          ))}
+        </span>
+      </div>
 
       {error && <div style={{ color: "var(--down)", fontSize: "12px" }}>{error}</div>}
 

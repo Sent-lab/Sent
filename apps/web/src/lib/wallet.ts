@@ -12,7 +12,7 @@ import { ELYSIUM_MAINNET_CHAIN_ID, ELYSIUM_MAINNET_RPC, ELYSIUM_TESTNET_CHAIN_ID
 import type { TransactionIntent } from "@sent/sdk";
 import { discoverInjectedWallets, type Eip1193Provider } from "./injectedWallets.ts";
 
-export const CHAIN_ID = Number(process.env.NEXT_PUBLIC_CHAIN_ID ?? String(ELYSIUM_MAINNET_CHAIN_ID));
+export const CHAIN_ID = Number(process.env.NEXT_PUBLIC_CHAIN_ID || ELYSIUM_MAINNET_CHAIN_ID);
 
 export interface WalletSnapshot {
   readonly available: boolean;

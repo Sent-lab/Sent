@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { parseUnits, stringToHex, padHex } from "viem";
 import { CURATED_QUOTES_99901, NATIVE_HYPE_ADDRESS, STOCK_REWARDS_99901 } from "@sent/config";
-import { buildLaunchIntent, type TransactionIntent } from "@sent/sdk";
+import { buildApproveIntent, buildLaunchIntent, type TransactionIntent } from "@sent/sdk";
 import { fallbackAppConfig, type AppConfig } from "../lib/api.ts";
 import { useWallet } from "../lib/wallet.ts";
 import { ReviewCalldataModal } from "./ReviewCalldataModal.tsx";
@@ -76,7 +76,7 @@ export function LaunchStudioForm({ config }: Props): JSX.Element {
       return;
     }
 
-    const saltHex = padHex(stringToHex(saltText.trim() || "SENT", { size: 32 }), { size: 32 });
+    const saltHex = padHex(stringToHex((saltText.trim() || "SENT").slice(0, 32), { size: 32 }), { size: 32 });
     const built = buildLaunchIntent({
       chainId: appConfig.chainId,
       factory: appConfig.contracts.factory,
@@ -297,6 +297,42 @@ export function LaunchStudioForm({ config }: Props): JSX.Element {
           <div style={{ color: "var(--down)", fontSize: "13px", padding: "10px", background: "rgba(251,113,133,0.1)", borderRadius: "8px" }}>
             {formError}
           </div>
+        )}
+
+        {!selectedQuote.native && Number(devBuy) > 0 && appConfig.contracts.factory && (
+          <button
+            type="button"
+            onClick={() => {
+              setFormError(null);
+              try {
+                const raw = parseUnits(devBuy.trim(), selectedQuote.decimals);
+                if (raw <= 0n) return;
+                setIntent(
+                  buildApproveIntent({
+                    chainId: appConfig.chainId,
+                    token: selectedQuote.address,
+                    tokenSymbol: selectedQuote.symbol,
+                    spender: appConfig.contracts.factory!,
+                    amount: raw,
+                  }),
+                );
+              } catch {
+                setFormError("Invalid Dev Buy amount.");
+              }
+            }}
+            style={{
+              padding: "11px 16px",
+              borderRadius: "10px",
+              border: "1px solid var(--border-strong)",
+              background: "transparent",
+              color: "var(--text)",
+              fontWeight: 700,
+              fontSize: "13px",
+              cursor: "pointer",
+            }}
+          >
+            1. Approve {selectedQuote.symbol} for Dev Buy
+          </button>
         )}
 
         <button

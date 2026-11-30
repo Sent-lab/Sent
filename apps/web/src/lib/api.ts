@@ -136,16 +136,16 @@ export interface AppConfig {
 }
 
 export function fallbackAppConfig(): AppConfig {
-  const chainId = Number(process.env.NEXT_PUBLIC_CHAIN_ID ?? String(ELYSIUM_MAINNET_CHAIN_ID));
+  const chainId = Number(process.env.NEXT_PUBLIC_CHAIN_ID || ELYSIUM_MAINNET_CHAIN_ID);
   const dep = SENT_DEPLOYMENTS[chainId] ?? SENT_DEPLOYMENTS[ELYSIUM_MAINNET_CHAIN_ID]!;
   return {
     chainId,
     contracts: {
-      factory: (process.env.NEXT_PUBLIC_FACTORY_ADDRESS as `0x${string}` | undefined) ?? dep.factory,
-      hook: (process.env.NEXT_PUBLIC_HOOK_ADDRESS as `0x${string}` | undefined) ?? dep.hook,
-      router: (process.env.NEXT_PUBLIC_ROUTER_ADDRESS as `0x${string}` | undefined) ?? dep.router,
+      factory: ((process.env.NEXT_PUBLIC_FACTORY_ADDRESS || undefined) as `0x${string}` | undefined) ?? dep.factory,
+      hook: ((process.env.NEXT_PUBLIC_HOOK_ADDRESS || undefined) as `0x${string}` | undefined) ?? dep.hook,
+      router: ((process.env.NEXT_PUBLIC_ROUTER_ADDRESS || undefined) as `0x${string}` | undefined) ?? dep.router,
       protocolFeeVault:
-        (process.env.NEXT_PUBLIC_PROTOCOL_FEE_VAULT_ADDRESS as `0x${string}` | undefined) ?? dep.protocolFeeVault,
+        ((process.env.NEXT_PUBLIC_PROTOCOL_FEE_VAULT_ADDRESS || undefined) as `0x${string}` | undefined) ?? dep.protocolFeeVault,
       uniswapV4: UNISWAP_V4_99901,
     },
     protocol: {
