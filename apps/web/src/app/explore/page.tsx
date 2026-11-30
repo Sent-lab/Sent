@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { getMarkets } from "../../lib/api.ts";
+import { getMarkets, getPrices } from "../../lib/api.ts";
 import { ExploreBoard } from "../../components/ExploreBoard.tsx";
 import type { JSX } from "react";
 
@@ -16,7 +16,10 @@ export default async function ExplorePage({
   const filter = sp.filter ?? "all";
   const sort = sp.sort ?? "trending";
 
-  const markets = await getMarkets({ limit: 100 });
+  const [markets, prices] = await Promise.all([
+    getMarkets({ limit: 100 }),
+    getPrices(),
+  ]);
 
   const totalPools = markets.length;
   const graduatedCount = markets.filter((m) => m.graduated).length;
@@ -102,7 +105,7 @@ export default async function ExplorePage({
 
       {/* Interactive Market Directory */}
       <section className="container-wide">
-        <ExploreBoard initialMarkets={markets} initialFilter={filter} initialSort={sort} />
+        <ExploreBoard initialMarkets={markets} initialFilter={filter} initialSort={sort} prices={prices} />
       </section>
     </div>
   );

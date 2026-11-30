@@ -3,8 +3,15 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { formatUnits } from "viem";
-import type { MarketView } from "../lib/api.ts";
+import { findCuratedAsset } from "@sent/config";
+import {
+  formatUsdCompact,
+  resolveUsdPrice,
+  type MarketView,
+  type PriceSnapshot,
+} from "../lib/api.ts";
 import { parseTokenMetadata } from "../lib/metadata.ts";
+import { useWatchlist } from "../lib/watchlist.ts";
 import { MarketCard } from "./MarketCard.tsx";
 import type { JSX } from "react";
 
@@ -13,14 +20,24 @@ export interface ExploreBoardProps {
   readonly initialFilter?: string;
   readonly initialSort?: string;
   readonly compact?: boolean;
+  readonly prices?: PriceSnapshot | undefined;
 }
 
-type FilterKey = "all" | "stocks_dividend" | "graduated" | "new";
+type FilterKey = "all" | "about_to_graduate" | "stocks_dividend" | "graduated" | "new" | "favorites";
+type PairFilterKey = "all" | "HYPE" | "USDC" | "KNTQ" | "stocks";
 type SortKey = "trending" | "new" | "progress";
 type ViewMode = "grid" | "list";
 
 function parseFilter(value: string | undefined): FilterKey {
-  if (value === "stocks_dividend" || value === "graduated" || value === "new") return value;
+  if (
+    value === "about_to_graduate" ||
+    value === "stocks_dividend" ||
+    value === "graduated" ||
+    value === "new" ||
+    value === "favorites"
+  ) {
+    return value;
+  }
   return "all";
 }
 
@@ -57,6 +74,15 @@ function formatMcapCompact(value: number): string {
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
   if (value >= 10) return value.toFixed(1);
   return value.toFixed(2);
+}
+
+function matchesPairFilter(market: MarketView, pairFilter: PairFilterKey): boolean {
+  if (pairFilter === "all") return true;
+  if (pairFilter === "stocks") {
+    const asset = findCuratedAsset(market.quote);
+    return asset ? asset.kind === "stock" : /^(w.+x|EQ.+)$/i.test(market.quoteSymbol);
+  }
+  return market.quoteSymbol.toUpperCase() === pairFilter;
 }
 
 interface StarterTemplate {
@@ -101,9 +127,19 @@ const STARTER_TEMPLATES: readonly StarterTemplate[] = [
 
 const FILTER_OPTIONS: readonly { readonly key: FilterKey; readonly label: string }[] = [
   { key: "all", label: "All" },
+  { key: "about_to_graduate", label: "About to Graduate" },
   { key: "stocks_dividend", label: "Dividend Payers" },
   { key: "graduated", label: "Graduated" },
   { key: "new", label: "New" },
+  { key: "favorites", label: "Favorites ★" },
+] as const;
+
+const PAIR_OPTIONS: readonly { readonly key: PairFilterKey; readonly label: string }[] = [
+  { key: "all", label: "All Pairs" },
+  { key: "HYPE", label: "HYPE" },
+  { key: "USDC", label: "USDC" },
+  { key: "KNTQ", label: "KNTQ" },
+  { key: "stocks", label: "Stocks" },
 ] as const;
 
 const SORT_OPTIONS: readonly { readonly key: SortKey; readonly label: string }[] = [
@@ -117,9 +153,12 @@ export function ExploreBoard({
   initialFilter,
   initialSort,
   compact = false,
+  prices,
 }: ExploreBoardProps): JSX.Element {
+  const watchlist = useWatchlist();
   const [query, setQuery] = useState<string>("");
   const [filter, setFilter] = useState<FilterKey>(() => parseFilter(initialFilter));
+  const [pairFilter, setPairFilter] = useState<PairFilterKey>("all");
   const [sort, setSort] = useState<SortKey>(() => parseSort(initialSort));
   const [view, setView] = useState<ViewMode>("grid");
 
@@ -127,9 +166,12 @@ export function ExploreBoard({
     const q = query.trim().toLowerCase();
 
     const matched = initialMarkets.filter((m) => {
+      if (filter === "about_to_graduate" && (m.graduated || m.graduationProgressBps < 7000)) return false;
       if (filter === "stocks_dividend" && m.holderBps <= 0) return false;
       if (filter === "graduated" && !m.graduated) return false;
       if (filter === "new" && m.graduated) return false;
+      if (filter === "favorites" && !watchlist.has(m.token)) return false;
+      if (!compact && !matchesPairFilter(m, pairFilter)) return false;
       if (q.length > 0) {
         const hay = `${m.symbol} ${m.name} ${m.token} ${m.quoteSymbol} ${m.rewardSymbol}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -156,107 +198,229 @@ export function ExploreBoard({
     });
 
     return compact ? sorted.slice(0, 6) : sorted;
-  }, [initialMarkets, query, filter, sort, compact]);
+  }, [initialMarkets, query, filter, pairFilter, sort, compact, watchlist]);
 
   return (
     <div style={{ display: "grid", gap: "22px" }}>
       {/* Clean Breathable Control Bar */}
-      <div
-        className="glass-card"
-        style={{
-          padding: "12px 14px",
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "12px",
-        }}
-      >
-        {/* Search */}
-        <div style={{ position: "relative", flex: "1 1 220px", maxWidth: "340px", minWidth: "190px" }}>
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 20 20"
-            fill="none"
-            aria-hidden="true"
-            style={{
-              position: "absolute",
-              left: "12px",
-              top: "50%",
-              transform: "translateY(-50%)",
-              color: "var(--text-dim)",
-              pointerEvents: "none",
-            }}
-          >
-            <circle cx="9" cy="9" r="6" stroke="currentColor" strokeWidth="1.6" />
-            <path d="M13.5 13.5L17.5 17.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          </svg>
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search tokens, wNVDAx, address…"
-            className="input-luxury"
-            style={{ padding: "9px 12px 9px 36px", fontSize: "13px" }}
-            aria-label="Search markets"
-          />
-        </div>
+      <div className="glass-card" style={{ padding: "12px 14px", display: "grid", gap: "10px" }}>
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "12px",
+          }}
+        >
+          {/* Search */}
+          <div style={{ position: "relative", flex: "1 1 220px", maxWidth: "340px", minWidth: "190px" }}>
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 20 20"
+              fill="none"
+              aria-hidden="true"
+              style={{
+                position: "absolute",
+                left: "12px",
+                top: "50%",
+                transform: "translateY(-50%)",
+                color: "var(--text-dim)",
+                pointerEvents: "none",
+              }}
+            >
+              <circle cx="9" cy="9" r="6" stroke="currentColor" strokeWidth="1.6" />
+              <path d="M13.5 13.5L17.5 17.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search tokens, wNVDAx, address…"
+              className="input-luxury"
+              style={{ padding: "9px 12px 9px 36px", fontSize: "13px" }}
+              aria-label="Search markets"
+            />
+          </div>
 
-        {/* Filter Pills */}
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px" }}>
-          {FILTER_OPTIONS.map((opt) => {
-            const active = filter === opt.key;
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                onClick={() => setFilter(opt.key)}
-                style={{
-                  padding: "7px 13px",
-                  borderRadius: "999px",
-                  fontSize: "12px",
-                  fontWeight: 700,
-                  background: active ? "var(--volt)" : "rgba(255, 255, 255, 0.04)",
-                  color: active ? "#050607" : "var(--text-secondary)",
-                  border: active ? "1px solid rgba(232, 255, 120, 0.75)" : "1px solid var(--border)",
-                  transition: "all 160ms var(--ease-out)",
-                }}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Sort + Grid/List Toggle */}
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-          <div
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              padding: "3px",
-              borderRadius: "10px",
-              background: "rgba(5, 6, 7, 0.65)",
-              border: "1px solid var(--border)",
-              gap: "2px",
-            }}
-          >
-            {SORT_OPTIONS.map((opt) => {
-              const active = sort === opt.key;
+          {/* Filter Pills */}
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px" }}>
+            {FILTER_OPTIONS.map((opt) => {
+              const active = filter === opt.key;
+              const showBadge = opt.key === "favorites" && watchlist.count > 0;
               return (
                 <button
                   key={opt.key}
                   type="button"
-                  onClick={() => setSort(opt.key)}
+                  onClick={() => setFilter(opt.key)}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    padding: "7px 13px",
+                    borderRadius: "999px",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                    background: active ? "var(--volt)" : "rgba(255, 255, 255, 0.04)",
+                    color: active ? "#050607" : "var(--text-secondary)",
+                    border: active ? "1px solid rgba(232, 255, 120, 0.75)" : "1px solid var(--border)",
+                    transition: "all 160ms var(--ease-out)",
+                  }}
+                >
+                  <span>{opt.label}</span>
+                  {showBadge && (
+                    <span
+                      className="mono"
+                      style={{
+                        fontSize: "10px",
+                        fontWeight: 800,
+                        padding: "1px 6px",
+                        borderRadius: "999px",
+                        background: active ? "rgba(5, 6, 7, 0.18)" : "rgba(198, 246, 0, 0.16)",
+                        color: active ? "#050607" : "var(--volt)",
+                        lineHeight: 1.35,
+                      }}
+                    >
+                      {watchlist.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Sort + Grid/List Toggle */}
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <div
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                padding: "3px",
+                borderRadius: "10px",
+                background: "rgba(5, 6, 7, 0.65)",
+                border: "1px solid var(--border)",
+                gap: "2px",
+              }}
+            >
+              {SORT_OPTIONS.map((opt) => {
+                const active = sort === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setSort(opt.key)}
+                    className="mono"
+                    style={{
+                      padding: "5px 10px",
+                      borderRadius: "7px",
+                      fontSize: "11px",
+                      fontWeight: active ? 700 : 500,
+                      background: active ? "rgba(198, 246, 0, 0.14)" : "transparent",
+                      color: active ? "var(--volt)" : "var(--text-dim)",
+                      transition: "all 150ms var(--ease-out)",
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                padding: "3px",
+                borderRadius: "10px",
+                background: "rgba(5, 6, 7, 0.65)",
+                border: "1px solid var(--border)",
+                gap: "2px",
+              }}
+              role="group"
+              aria-label="View layout"
+            >
+              <button
+                type="button"
+                onClick={() => setView("grid")}
+                aria-pressed={view === "grid"}
+                title="Grid view"
+                style={{
+                  padding: "6px 9px",
+                  borderRadius: "7px",
+                  background: view === "grid" ? "rgba(255, 255, 255, 0.1)" : "transparent",
+                  color: view === "grid" ? "var(--volt)" : "var(--text-dim)",
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="2" y="2" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+                  <rect x="9" y="2" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+                  <rect x="2" y="9" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+                  <rect x="9" y="9" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                onClick={() => setView("list")}
+                aria-pressed={view === "list"}
+                title="List view"
+                style={{
+                  padding: "6px 9px",
+                  borderRadius: "7px",
+                  background: view === "list" ? "rgba(255, 255, 255, 0.1)" : "transparent",
+                  color: view === "list" ? "var(--volt)" : "var(--text-dim)",
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M2.5 4H13.5M2.5 8H13.5M2.5 12H13.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Compact Quote Pair Filter Strip (full Explore view only) */}
+        {!compact && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              flexWrap: "wrap",
+              paddingTop: "10px",
+              borderTop: "1px solid rgba(255, 255, 255, 0.06)",
+            }}
+            role="group"
+            aria-label="Filter by quote pair"
+          >
+            <span
+              className="mono"
+              style={{
+                fontSize: "10.5px",
+                fontWeight: 700,
+                letterSpacing: "0.08em",
+                color: "var(--text-dim)",
+                marginRight: "2px",
+              }}
+            >
+              QUOTE PAIR
+            </span>
+            {PAIR_OPTIONS.map((opt) => {
+              const active = pairFilter === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setPairFilter(opt.key)}
                   className="mono"
                   style={{
-                    padding: "5px 10px",
-                    borderRadius: "7px",
+                    padding: "4px 11px",
+                    borderRadius: "999px",
                     fontSize: "11px",
                     fontWeight: active ? 700 : 500,
-                    background: active ? "rgba(198, 246, 0, 0.14)" : "transparent",
+                    background: active ? "rgba(198, 246, 0, 0.14)" : "rgba(255, 255, 255, 0.03)",
                     color: active ? "var(--volt)" : "var(--text-dim)",
+                    border: active ? "1px solid rgba(198, 246, 0, 0.4)" : "1px solid var(--border)",
                     transition: "all 150ms var(--ease-out)",
                   }}
                 >
@@ -265,57 +429,7 @@ export function ExploreBoard({
               );
             })}
           </div>
-
-          <div
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              padding: "3px",
-              borderRadius: "10px",
-              background: "rgba(5, 6, 7, 0.65)",
-              border: "1px solid var(--border)",
-              gap: "2px",
-            }}
-            role="group"
-            aria-label="View layout"
-          >
-            <button
-              type="button"
-              onClick={() => setView("grid")}
-              aria-pressed={view === "grid"}
-              title="Grid view"
-              style={{
-                padding: "6px 9px",
-                borderRadius: "7px",
-                background: view === "grid" ? "rgba(255, 255, 255, 0.1)" : "transparent",
-                color: view === "grid" ? "var(--volt)" : "var(--text-dim)",
-              }}
-            >
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <rect x="2" y="2" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
-                <rect x="9" y="2" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
-                <rect x="2" y="9" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
-                <rect x="9" y="9" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              onClick={() => setView("list")}
-              aria-pressed={view === "list"}
-              title="List view"
-              style={{
-                padding: "6px 9px",
-                borderRadius: "7px",
-                background: view === "list" ? "rgba(255, 255, 255, 0.1)" : "transparent",
-                color: view === "list" ? "var(--volt)" : "var(--text-dim)",
-              }}
-            >
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M2.5 4H13.5M2.5 8H13.5M2.5 12H13.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </button>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Content */}
@@ -333,16 +447,21 @@ export function ExploreBoard({
           }}
         >
           <div style={{ fontSize: "17px", fontWeight: 700, color: "var(--text)" }}>
-            No markets match your filter
+            {filter === "favorites" && watchlist.count === 0
+              ? "Your watchlist is empty"
+              : "No markets match your filter"}
           </div>
           <div style={{ fontSize: "13px", color: "var(--text-dim)" }}>
-            Try another search term or switch back to all live Elysium pools.
+            {filter === "favorites" && watchlist.count === 0
+              ? "Click the ★ star on any Elysium market to pin it to your Favorites and Portfolio."
+              : "Try another search term, quote pair, or switch back to all live Elysium pools."}
           </div>
           <button
             type="button"
             onClick={() => {
               setQuery("");
               setFilter("all");
+              setPairFilter("all");
             }}
             className="btn-subtle"
           >
@@ -358,7 +477,7 @@ export function ExploreBoard({
           }}
         >
           {filteredMarkets.map((market) => (
-            <MarketCard key={market.poolId} market={market} />
+            <MarketCard key={market.poolId} market={market} prices={prices} />
           ))}
         </div>
       ) : (
@@ -379,63 +498,107 @@ export function ExploreBoard({
               {filteredMarkets.map((m) => {
                 const progressPct = Math.min(100, Math.max(0, m.graduationProgressBps / 100));
                 const meta = parseTokenMetadata(m.metadataUri);
+                const isFavorite = watchlist.has(m.token);
+                const quoteUsd = resolveUsdPrice(prices, m.quote, m.quoteSymbol);
+                const mcapUsd =
+                  quoteUsd !== null && Number.isFinite(m.marketCapQuote) && m.marketCapQuote > 0
+                    ? formatUsdCompact(m.marketCapQuote * quoteUsd)
+                    : null;
+
                 return (
                   <tr key={m.poolId}>
                     <td>
-                      <Link
-                        href={`/t/${m.token}`}
-                        style={{ display: "flex", alignItems: "center", gap: "11px", textDecoration: "none" }}
-                      >
-                        {meta.image ? (
-                          <img
-                            src={meta.image}
-                            alt={`${m.symbol} token`}
-                            width={34}
-                            height={34}
-                            style={{
-                              width: "34px",
-                              height: "34px",
-                              borderRadius: "10px",
-                              objectFit: "cover",
-                              border: "1px solid rgba(255, 255, 255, 0.14)",
-                              flexShrink: 0,
-                            }}
-                          />
-                        ) : (
-                          <span
-                            className="mono"
-                            style={{
-                              width: "34px",
-                              height: "34px",
-                              borderRadius: "10px",
-                              border: "1px solid rgba(198, 246, 0, 0.35)",
-                              background: "rgba(198, 246, 0, 0.08)",
-                              color: "var(--volt-glow)",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              fontSize: "11px",
-                              fontWeight: 700,
-                              flexShrink: 0,
-                            }}
-                          >
-                            {m.symbol.slice(0, 2).toUpperCase()}
-                          </span>
-                        )}
-                        <span style={{ display: "grid", gap: "1px" }}>
-                          <span style={{ fontWeight: 700, color: "var(--text)" }}>
-                            ${m.symbol}{" "}
-                            <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)", fontWeight: 500 }}>
-                              /{m.quoteSymbol}
+                      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                        <button
+                          type="button"
+                          onClick={() => watchlist.toggle(m.token)}
+                          aria-label={isFavorite ? `Remove ${m.symbol} from watchlist` : `Add ${m.symbol} to watchlist`}
+                          aria-pressed={isFavorite}
+                          title={isFavorite ? "Remove from Favorites" : "Save to Favorites"}
+                          style={{
+                            width: "26px",
+                            height: "26px",
+                            borderRadius: "7px",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            fontSize: "13px",
+                            lineHeight: 1,
+                            background: isFavorite ? "rgba(198, 246, 0, 0.14)" : "rgba(255, 255, 255, 0.03)",
+                            border: isFavorite ? "1px solid rgba(198, 246, 0, 0.45)" : "1px solid var(--border)",
+                            color: isFavorite ? "var(--volt)" : "var(--text-dim)",
+                            flexShrink: 0,
+                          }}
+                        >
+                          {isFavorite ? "★" : "☆"}
+                        </button>
+
+                        <Link
+                          href={`/t/${m.token}`}
+                          style={{ display: "flex", alignItems: "center", gap: "11px", textDecoration: "none" }}
+                        >
+                          {meta.image ? (
+                            <img
+                              src={meta.image}
+                              alt={`${m.symbol} token`}
+                              width={34}
+                              height={34}
+                              style={{
+                                width: "34px",
+                                height: "34px",
+                                borderRadius: "10px",
+                                objectFit: "cover",
+                                border: "1px solid rgba(255, 255, 255, 0.14)",
+                                flexShrink: 0,
+                              }}
+                            />
+                          ) : (
+                            <span
+                              className="mono"
+                              style={{
+                                width: "34px",
+                                height: "34px",
+                                borderRadius: "10px",
+                                border: "1px solid rgba(198, 246, 0, 0.35)",
+                                background: "rgba(198, 246, 0, 0.08)",
+                                color: "var(--volt-glow)",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                fontSize: "11px",
+                                fontWeight: 700,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {m.symbol.slice(0, 2).toUpperCase()}
                             </span>
+                          )}
+                          <span style={{ display: "grid", gap: "1px" }}>
+                            <span style={{ fontWeight: 700, color: "var(--text)" }}>
+                              ${m.symbol}{" "}
+                              <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)", fontWeight: 500 }}>
+                                /{m.quoteSymbol}
+                              </span>
+                            </span>
+                            <span style={{ fontSize: "11px", color: "var(--text-dim)" }}>{m.name}</span>
                           </span>
-                          <span style={{ fontSize: "11px", color: "var(--text-dim)" }}>{m.name}</span>
-                        </span>
-                      </Link>
+                        </Link>
+                      </div>
                     </td>
-                    <td className="mono num" style={{ fontWeight: 600 }}>
-                      {formatMcapCompact(m.marketCapQuote)}{" "}
-                      <span style={{ color: "var(--text-dim)", fontWeight: 400 }}>{m.quoteSymbol}</span>
+                    <td className="mono num">
+                      {mcapUsd ? (
+                        <div style={{ display: "grid", gap: "1px" }}>
+                          <span style={{ fontWeight: 700, color: "var(--text)" }}>{mcapUsd}</span>
+                          <span style={{ fontSize: "11px", color: "var(--text-dim)", fontWeight: 400 }}>
+                            {formatMcapCompact(m.marketCapQuote)} {m.quoteSymbol}
+                          </span>
+                        </div>
+                      ) : (
+                        <span style={{ fontWeight: 600 }}>
+                          {formatMcapCompact(m.marketCapQuote)}{" "}
+                          <span style={{ color: "var(--text-dim)", fontWeight: 400 }}>{m.quoteSymbol}</span>
+                        </span>
+                      )}
                     </td>
                     <td className="mono num">{formatTaxPct(m.creatorFeePips)}</td>
                     <td>

@@ -1,10 +1,19 @@
+"use client";
+
 import Link from "next/link";
-import type { MarketView } from "../lib/api.ts";
+import {
+  formatUsdCompact,
+  resolveUsdPrice,
+  type MarketView,
+  type PriceSnapshot,
+} from "../lib/api.ts";
 import { parseTokenMetadata } from "../lib/metadata.ts";
+import { useWatchlist } from "../lib/watchlist.ts";
 import type { JSX } from "react";
 
 export interface MarketCardProps {
   readonly market: MarketView;
+  readonly prices?: PriceSnapshot | undefined;
 }
 
 function formatMarketCap(value: number): string {
@@ -25,12 +34,20 @@ function formatTaxPct(pips: number): string {
   return `${Number((pips / 10_000).toFixed(2))}%`;
 }
 
-export function MarketCard({ market }: MarketCardProps): JSX.Element {
+export function MarketCard({ market, prices }: MarketCardProps): JSX.Element {
+  const watchlist = useWatchlist();
+  const isFavorite = watchlist.has(market.token);
   const progressPct = Math.min(100, Math.max(0, market.graduationProgressBps / 100));
   const taxLabel = formatTaxPct(market.creatorFeePips);
   const meta = parseTokenMetadata(market.metadataUri);
   const initials = tickerInitials(market.symbol);
   const hasStockRewards = market.holderBps > 0;
+
+  const quoteUsd = resolveUsdPrice(prices, market.quote, market.quoteSymbol);
+  const mcapUsd =
+    quoteUsd !== null && Number.isFinite(market.marketCapQuote) && market.marketCapQuote > 0
+      ? formatUsdCompact(market.marketCapQuote * quoteUsd)
+      : null;
 
   return (
     <Link
@@ -44,8 +61,8 @@ export function MarketCard({ market }: MarketCardProps): JSX.Element {
         textDecoration: "none",
       }}
     >
-      {/* Top: Token Photo or Monogram + Symbol / Name + Status Pill */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px" }}>
+      {/* Top: Token Photo or Monogram + Symbol / Name + Status Pill & Star */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
           {meta.image ? (
             <img
@@ -121,16 +138,47 @@ export function MarketCard({ market }: MarketCardProps): JSX.Element {
           </div>
         </div>
 
-        <span className={market.graduated ? "pill-up" : "pill-volt"} style={{ flexShrink: 0 }}>
-          {market.graduated ? (
-            <>
-              <span className="live-dot-up" style={{ width: "6px", height: "6px" }} />
-              GRADUATED
-            </>
-          ) : (
-            <span className="mono">{progressPct.toFixed(0)}%</span>
-          )}
-        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+          <span className={market.graduated ? "pill-up" : "pill-volt"} style={{ flexShrink: 0 }}>
+            {market.graduated ? (
+              <>
+                <span className="live-dot-up" style={{ width: "6px", height: "6px" }} />
+                GRADUATED
+              </>
+            ) : (
+              <span className="mono">{progressPct.toFixed(0)}%</span>
+            )}
+          </span>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              watchlist.toggle(market.token);
+            }}
+            aria-label={isFavorite ? `Remove ${market.symbol} from watchlist` : `Add ${market.symbol} to watchlist`}
+            aria-pressed={isFavorite}
+            title={isFavorite ? "Remove from Favorites" : "Save to Favorites"}
+            style={{
+              width: "28px",
+              height: "28px",
+              borderRadius: "8px",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontSize: "14px",
+              lineHeight: 1,
+              background: isFavorite ? "rgba(198, 246, 0, 0.14)" : "rgba(255, 255, 255, 0.04)",
+              border: isFavorite ? "1px solid rgba(198, 246, 0, 0.45)" : "1px solid var(--border)",
+              color: isFavorite ? "var(--volt)" : "var(--text-dim)",
+              transition: "all 150ms var(--ease-out)",
+              flexShrink: 0,
+            }}
+          >
+            {isFavorite ? "★" : "☆"}
+          </button>
+        </div>
       </div>
 
       {/* Middle: Clean 3-Stat Row */}
@@ -145,29 +193,60 @@ export function MarketCard({ market }: MarketCardProps): JSX.Element {
           padding: "11px 13px",
         }}
       >
-        <div style={{ display: "grid", gap: "3px", minWidth: 0 }}>
+        <div style={{ display: "grid", gap: "2px", minWidth: 0 }}>
           <span className="mono" style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
             MCAP
           </span>
-          <span
-            className="mono num"
-            style={{
-              fontSize: "13px",
-              fontWeight: 700,
-              color: "var(--text)",
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-            }}
-          >
-            {formatMarketCap(market.marketCapQuote)}{" "}
-            <span style={{ fontSize: "11px", fontWeight: 500, color: "var(--text-dim)" }}>
-              {market.quoteSymbol}
+          {mcapUsd ? (
+            <>
+              <span
+                className="mono num"
+                style={{
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  color: "var(--text)",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {mcapUsd}
+              </span>
+              <span
+                className="mono num"
+                style={{
+                  fontSize: "10.5px",
+                  fontWeight: 500,
+                  color: "var(--text-dim)",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {formatMarketCap(market.marketCapQuote)} {market.quoteSymbol}
+              </span>
+            </>
+          ) : (
+            <span
+              className="mono num"
+              style={{
+                fontSize: "13px",
+                fontWeight: 700,
+                color: "var(--text)",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {formatMarketCap(market.marketCapQuote)}{" "}
+              <span style={{ fontSize: "11px", fontWeight: 500, color: "var(--text-dim)" }}>
+                {market.quoteSymbol}
+              </span>
             </span>
-          </span>
+          )}
         </div>
 
-        <div style={{ display: "grid", gap: "3px", borderLeft: "1px solid rgba(255, 255, 255, 0.06)", paddingLeft: "10px" }}>
+        <div style={{ display: "grid", gap: "3px", alignContent: "start", borderLeft: "1px solid rgba(255, 255, 255, 0.06)", paddingLeft: "10px" }}>
           <span className="mono" style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
             TAX
           </span>
@@ -176,7 +255,7 @@ export function MarketCard({ market }: MarketCardProps): JSX.Element {
           </span>
         </div>
 
-        <div style={{ display: "grid", gap: "3px", borderLeft: "1px solid rgba(255, 255, 255, 0.06)", paddingLeft: "10px" }}>
+        <div style={{ display: "grid", gap: "3px", alignContent: "start", borderLeft: "1px solid rgba(255, 255, 255, 0.06)", paddingLeft: "10px" }}>
           <span className="mono" style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
             SWAPS
           </span>

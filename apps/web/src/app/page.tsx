@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { RELAY_BRIDGE_URL } from "@sent/config";
-import { getMarkets } from "../lib/api.ts";
+import { getMarkets, getPrices } from "../lib/api.ts";
 import { RewardsPreview } from "../components/RewardsPreview.tsx";
 import { ExploreBoard } from "../components/ExploreBoard.tsx";
 import type { JSX } from "react";
@@ -64,7 +64,10 @@ const FEATURES = [
 ] as const;
 
 export default async function HomePage(): Promise<JSX.Element> {
-  const markets = await getMarkets({ sort: "volume", limit: 12 });
+  const [markets, prices] = await Promise.all([
+    getMarkets({ sort: "volume", limit: 12 }),
+    getPrices(),
+  ]);
 
   return (
     <div style={{ display: "grid", gap: "80px", paddingTop: "44px", paddingBottom: "32px" }}>
@@ -189,7 +192,7 @@ export default async function HomePage(): Promise<JSX.Element> {
         {markets.length === 0 ? (
           <GenesisSpotlightCard />
         ) : (
-          <ExploreBoard initialMarkets={markets} compact />
+          <ExploreBoard initialMarkets={markets} prices={prices} compact />
         )}
       </section>
 

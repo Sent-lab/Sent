@@ -13,6 +13,7 @@ import type { JSX } from "react";
 const LINKS = [
   { href: "/explore", label: "Markets" },
   { href: "/create", label: "Launch" },
+  { href: "/portfolio", label: "Portfolio" },
   { href: "/flywheel", label: "$SENT Flywheel" },
 ] as const;
 
