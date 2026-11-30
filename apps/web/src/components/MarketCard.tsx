@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { MarketView } from "../lib/api.ts";
+import { parseTokenMetadata } from "../lib/metadata.ts";
 import type { JSX } from "react";
 
 export interface MarketCardProps {
@@ -23,13 +24,9 @@ function tickerInitials(symbol: string): string {
 export function MarketCard({ market }: MarketCardProps): JSX.Element {
   const progressPct = Math.min(100, Math.max(0, market.graduationProgressBps / 100));
   const taxPct = market.creatorFeePips / 10_000;
-
-  const creatorPct = Math.max(0, Math.round(market.creatorBps / 100));
-  const burnPct = Math.max(0, Math.round(market.buybackBurnBps / 100));
-  const holderPct = Math.max(0, Math.round(market.holderBps / 100));
-  const totalVaultBps = market.creatorBps + market.buybackBurnBps + market.holderBps;
-
+  const meta = parseTokenMetadata(market.metadataUri);
   const initials = tickerInitials(market.symbol);
+  const hasStockRewards = market.holderBps > 0;
 
   return (
     <Link
@@ -37,67 +34,74 @@ export function MarketCard({ market }: MarketCardProps): JSX.Element {
       className="glass-card-interactive"
       style={{
         display: "grid",
-        gap: "14px",
-        padding: "18px",
+        gap: "16px",
+        padding: "20px",
         color: "var(--text)",
         textDecoration: "none",
       }}
     >
-      {/* Top Row: Monogram + Identity + Status Pill */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px" }}>
+      {/* Top: Token Photo or Monogram + Symbol / Name + Status Pill */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
-          <div
-            aria-hidden="true"
-            style={{
-              width: "42px",
-              height: "42px",
-              borderRadius: "999px",
-              padding: "1.5px",
-              background: market.holderBps > 0
-                ? "linear-gradient(135deg, rgba(198, 246, 0, 0.9) 0%, rgba(52, 211, 153, 0.5) 55%, rgba(255, 255, 255, 0.14) 100%)"
-                : "linear-gradient(135deg, rgba(198, 246, 0, 0.55) 0%, rgba(255, 255, 255, 0.12) 100%)",
-              flexShrink: 0,
-              boxShadow: market.holderBps > 0 ? "0 0 18px rgba(198, 246, 0, 0.16)" : "none",
-            }}
-          >
+          {meta.image ? (
+            <img
+              src={meta.image}
+              alt={`${market.symbol} token`}
+              width={44}
+              height={44}
+              style={{
+                width: "44px",
+                height: "44px",
+                borderRadius: "12px",
+                objectFit: "cover",
+                border: hasStockRewards
+                  ? "1px solid rgba(198, 246, 0, 0.42)"
+                  : "1px solid rgba(255, 255, 255, 0.14)",
+                background: "var(--bg-raised)",
+                flexShrink: 0,
+              }}
+            />
+          ) : (
             <div
+              aria-hidden="true"
               className="mono"
               style={{
-                width: "100%",
-                height: "100%",
-                borderRadius: "999px",
-                background: "radial-gradient(circle at 30% 25%, #192128 0%, #07090b 100%)",
+                width: "44px",
+                height: "44px",
+                borderRadius: "12px",
+                background: hasStockRewards
+                  ? "linear-gradient(135deg, rgba(198, 246, 0, 0.2) 0%, rgba(16, 20, 24, 0.95) 100%)"
+                  : "radial-gradient(circle at 30% 25%, #1a222a 0%, #090c0f 100%)",
+                border: hasStockRewards
+                  ? "1px solid rgba(198, 246, 0, 0.42)"
+                  : "1px solid rgba(255, 255, 255, 0.12)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
                 fontWeight: 800,
-                fontSize: "13px",
+                fontSize: "14px",
                 letterSpacing: "0.04em",
                 color: "var(--volt-glow)",
+                flexShrink: 0,
               }}
             >
               {initials}
             </div>
-          </div>
+          )}
 
           <div style={{ minWidth: 0, display: "grid", gap: "2px" }}>
-            <div style={{ display: "flex", alignItems: "baseline", gap: "6px" }}>
-              <span
-                style={{
-                  fontWeight: 800,
-                  fontSize: "16px",
-                  letterSpacing: "-0.02em",
-                  color: "var(--text)",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                ${market.symbol}
-              </span>
-              <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
-                /{market.quoteSymbol}
-              </span>
+            <div
+              style={{
+                fontWeight: 800,
+                fontSize: "16px",
+                letterSpacing: "-0.02em",
+                color: "var(--text)",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              ${market.symbol}
             </div>
             <div
               style={{
@@ -120,30 +124,29 @@ export function MarketCard({ market }: MarketCardProps): JSX.Element {
               GRADUATED
             </>
           ) : (
-            <span className="mono">{progressPct.toFixed(1)}%</span>
+            <span className="mono">{progressPct.toFixed(0)}%</span>
           )}
         </span>
       </div>
 
-      {/* Middle Metrics Grid (3 Columns) */}
+      {/* Middle: Clean 3-Stat Row */}
       <div
         style={{
           display: "grid",
           gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-          gap: "8px",
-          background: "rgba(5, 6, 7, 0.54)",
+          gap: "10px",
+          background: "rgba(5, 6, 7, 0.52)",
           border: "1px solid rgba(255, 255, 255, 0.06)",
           borderRadius: "12px",
-          padding: "10px 12px",
+          padding: "11px 13px",
         }}
       >
         <div style={{ display: "grid", gap: "3px" }}>
           <span className="mono" style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
             MCAP
           </span>
-          <span className="mono num" style={{ fontSize: "13px", fontWeight: 700, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {formatMarketCap(market.marketCapQuote)}{" "}
-            <span style={{ fontSize: "11px", color: "var(--text-dim)", fontWeight: 500 }}>{market.quoteSymbol}</span>
+          <span className="mono num" style={{ fontSize: "13px", fontWeight: 700, color: "var(--text)" }}>
+            {formatMarketCap(market.marketCapQuote)}
           </span>
         </div>
 
@@ -151,32 +154,8 @@ export function MarketCard({ market }: MarketCardProps): JSX.Element {
           <span className="mono" style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
             TAX
           </span>
-          <span
-            className="mono num"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "4px",
-              fontSize: "13px",
-              fontWeight: 700,
-              color: "var(--text)",
-            }}
-          >
+          <span className="mono num" style={{ fontSize: "13px", fontWeight: 700, color: "var(--text)" }}>
             {taxPct.toFixed(1)}%
-            {market.feeLocked && (
-              <svg
-                width="11"
-                height="11"
-                viewBox="0 0 16 16"
-                fill="none"
-                aria-label="Fee permanently locked"
-                style={{ color: "var(--up)", flexShrink: 0 }}
-              >
-                <title>Fee permanently locked</title>
-                <rect x="3" y="7" width="10" height="7" rx="2" stroke="currentColor" strokeWidth="1.5" />
-                <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            )}
           </span>
         </div>
 
@@ -190,74 +169,33 @@ export function MarketCard({ market }: MarketCardProps): JSX.Element {
         </div>
       </div>
 
-      {/* Graduation Meter */}
-      <div style={{ display: "grid", gap: "6px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11px" }}>
-          <span style={{ color: "var(--text-dim)", fontWeight: 500 }}>Permanent V4 LP · Milestone Progress</span>
-          <span className="mono" style={{ color: market.graduated ? "var(--up)" : "var(--text-secondary)", fontWeight: 600 }}>
-            {market.graduated ? "100%" : `${progressPct.toFixed(0)}%`}
-          </span>
-        </div>
-        <div className="progress-track">
-          <div
-            className={market.graduated ? "progress-fill-up" : "progress-fill"}
-            style={{ width: `${market.graduated ? 100 : Math.max(2, progressPct)}%` }}
-          />
-        </div>
+      {/* Graduation Progress Bar */}
+      <div className="progress-track">
+        <div
+          className={market.graduated ? "progress-fill-up" : "progress-fill"}
+          style={{ width: `${market.graduated ? 100 : Math.max(3, progressPct)}%` }}
+        />
       </div>
 
-      {/* Bottom Vault Allocation Strip */}
-      <div
-        style={{
-          display: "grid",
-          gap: "8px",
-          paddingTop: "10px",
-          borderTop: "1px solid rgba(255, 255, 255, 0.06)",
-        }}
-      >
-        {/* 3-segment proportional micro bar */}
-        <div
-          style={{
-            display: "flex",
-            height: "5px",
-            borderRadius: "999px",
-            overflow: "hidden",
-            background: "rgba(255, 255, 255, 0.07)",
-            gap: totalVaultBps > 0 ? "2px" : "0px",
-          }}
-        >
-          {creatorPct > 0 && (
-            <div style={{ width: `${creatorPct}%`, background: "#64748b" }} title={`Creator ${creatorPct}%`} />
-          )}
-          {burnPct > 0 && (
-            <div style={{ width: `${burnPct}%`, background: "#f59e0b" }} title={`Buyback & Burn ${burnPct}%`} />
-          )}
-          {holderPct > 0 && (
-            <div style={{ width: `${holderPct}%`, background: "var(--volt)" }} title={`Stock Dividends ${holderPct}%`} />
-          )}
-        </div>
+      {/* Bottom: Quote Pill + Stock Dividend Pill */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        <span className="pill mono" style={{ fontSize: "10px", padding: "3px 9px" }}>
+          {market.quoteSymbol}
+        </span>
 
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-          <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
-            {totalVaultBps > 0 ? (
-              <>
-                C {creatorPct}% · B {burnPct}% · H {holderPct}%
-              </>
-            ) : (
-              "0% Vault Tax · Pure V4 Pool"
-            )}
+        {hasStockRewards ? (
+          <span className="pill-stock" style={{ padding: "3px 10px", fontSize: "10px" }}>
+            Pays {market.rewardSymbol}
           </span>
-
-          {market.holderBps > 0 ? (
-            <span className="pill-stock" style={{ padding: "3px 9px", fontSize: "10px" }}>
-              PAYS {market.rewardSymbol}
-            </span>
-          ) : market.buybackBurnBps > 0 ? (
-            <span className="pill" style={{ padding: "3px 9px", fontSize: "10px", color: "var(--warn)", borderColor: "rgba(251, 191, 36, 0.28)", background: "rgba(251, 191, 36, 0.08)" }}>
-              BURN {burnPct}%
-            </span>
-          ) : null}
-        </div>
+        ) : market.buybackBurnBps > 0 ? (
+          <span className="pill-volt mono" style={{ padding: "3px 9px", fontSize: "10px" }}>
+            Buyback &amp; Burn
+          </span>
+        ) : (
+          <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
+            Permanent V4 LP
+          </span>
+        )}
       </div>
     </Link>
   );

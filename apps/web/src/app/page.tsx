@@ -1,108 +1,83 @@
 import Link from "next/link";
-import { formatUnits } from "viem";
-import { RELAY_BRIDGE_URL, STOCK_REWARDS_99901 } from "@sent/config";
-import { getFlywheel, getMarkets } from "../lib/api.ts";
-import { truncateAddress } from "../lib/format.ts";
-import { QuantYieldSimulator } from "../components/QuantYieldSimulator.tsx";
+import { RELAY_BRIDGE_URL } from "@sent/config";
+import { getMarkets } from "../lib/api.ts";
+import { RewardsPreview } from "../components/RewardsPreview.tsx";
 import { ExploreBoard } from "../components/ExploreBoard.tsx";
 import type { JSX } from "react";
 
 export const dynamic = "force-dynamic";
 
-const COMPARISON_ROWS = [
-  {
-    dimension: "Liquidity Structure",
-    sent: "Direct Uniswap V4 · Permanently Locked",
-    legacy: "Fragile migration gap",
-  },
-  {
-    dimension: "Holder Rewards",
-    sent: "100% On-Chain 1h Streaming Stock Dividends",
-    legacy: "None / Off-chain points",
-  },
-  {
-    dimension: "Creator Fees",
-    sent: "Unlocked from Block 1 · Up to 5 Split Wallets",
-    legacy: "Locked until graduation",
-  },
-  {
-    dimension: "Anti-Sniper",
-    sent: "Configurable 5m/15m/30m Linear Decay + Dev Buy Exempt",
-    legacy: "Static or bot-gamed",
-  },
-  {
-    dimension: "Protocol Flywheel",
-    sent: "50% Buyback & Burn $SENT · 30% Marketing · 20% Treasury",
-    legacy: "100% team extraction",
-  },
+const MARQUEE_ITEMS: readonly { readonly label: string; readonly accent?: boolean }[] = [
+  { label: "wNVDAx · NVIDIA Dividends", accent: true },
+  { label: "wSPYx · S&P 500 Dividends", accent: true },
+  { label: "EQTSLA · Tesla Dividends", accent: true },
+  { label: "HYPE · Native Elysium Gas" },
+  { label: "0 HYPE Launch Fee" },
+  { label: "0.40% Flat Protocol Fee" },
+  { label: "50% $SENT Buyback & Burn", accent: true },
+  { label: "Permanent Uniswap V4 LP" },
+  { label: "100% On-Chain 1h Streaming" },
 ] as const;
 
-const PILLARS = [
+const FEATURES = [
   {
-    index: "01",
-    eyebrow: "UNISWAP V4 DIRECT-TO-POOL",
-    title: "Zero Migration Cliff. Permanent Liquidity.",
-    body: "Tokens launch directly onto Uniswap V4 PoolManager as single-sided curves. No synthetic bonding contract, no migration halt, and zero LP-pull attack surface.",
+    id: "lp",
+    eyebrow: "UNISWAP V4",
+    title: "Direct V4 Permanent LP",
+    body: "100% supply seeded on Uniswap V4 at block 1. Liquidity is permanently locked forever — zero migration gap, zero rugs.",
+    icon: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="4" y="11" width="16" height="10" rx="3" stroke="currentColor" strokeWidth="1.8" />
+        <path d="M8 11V7.5a4 4 0 0 1 8 0V11" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        <circle cx="12" cy="16" r="1.5" fill="currentColor" />
+      </svg>
+    ),
   },
   {
-    index: "02",
-    eyebrow: "ON-CHAIN EQUITY DIVIDENDS",
-    title: "Stream Real Tokenized Stocks Every Hour.",
-    body: "Vault taxes auto-swap through live 1-hop Elysium V4 pools into wNVDAx, wSPYx, or EQTSLA and stream continuously to holders with zero custodian or off-chain claims.",
+    id: "dividends",
+    eyebrow: "STOCK RAILS",
+    title: "100% On-Chain Stock Dividends",
+    body: "Every trade streams real wNVDAx, wSPYx, EQTSLA, or HYPE directly to holders every hour via Elysium V4 pools.",
+    icon: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M4 17L9.5 11.5L13.5 15L20 7.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M15.5 7.5H20V12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
   },
   {
-    index: "03",
-    eyebrow: "DUAL-BURN $SENT ENGINE",
-    title: "Every Swap Contracts Official $SENT Supply.",
-    body: "Every trade across SENT collects a flat 0.40% hook fee routed 50% to MEV-safe $SENT Buyback & Burn to 0xdead, 30% to Marketing, and 20% to Treasury.",
+    id: "flywheel",
+    eyebrow: "DEFLATIONARY",
+    title: "50 / 30 / 20 $SENT Flywheel",
+    body: "Half of all protocol fees automatically buy back and permanently burn $SENT to 0xdead — powering nonstop deflation.",
+    icon: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M12 3.5C14.8 7 18 9.7 18 14a6 6 0 1 1-12 0c0-2.5 1.3-4.6 2.8-6.4.1 1.6 1 2.7 2.2 3.1C10.5 8.4 11.2 5.9 12 3.5Z"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+      </svg>
+    ),
   },
 ] as const;
-
-// Order tokenized equities first for maximum institutional clarity.
-const ORDERED_STOCK_RAILS = [...STOCK_REWARDS_99901].sort((a, b) => {
-  const rank = (kind: string): number => (kind === "stock" ? 0 : kind === "hype" ? 1 : kind === "stable" ? 2 : 3);
-  return rank(a.kind) - rank(b.kind);
-});
-
-function formatAssetKind(kind: string): string {
-  if (kind === "stock") return "TOKENIZED STOCK";
-  if (kind === "hype") return "NATIVE GAS";
-  if (kind === "stable") return "STABLECOIN";
-  return "ECOSYSTEM";
-}
-
-function safeBigInt(raw: string): bigint {
-  try {
-    return BigInt(raw || "0");
-  } catch {
-    return 0n;
-  }
-}
 
 export default async function HomePage(): Promise<JSX.Element> {
-  const [markets, flywheel] = await Promise.all([
-    getMarkets({ sort: "volume", limit: 12 }),
-    getFlywheel(),
-  ]);
-
-  const burnedSent = Number(formatUnits(safeBigInt(flywheel.totalSentBurned), 18)).toLocaleString("en-US", {
-    maximumFractionDigits: 0,
-  });
-
-  const stockRailsSummary = ORDERED_STOCK_RAILS.map((a) => a.symbol).join(" · ");
+  const markets = await getMarkets({ sort: "volume", limit: 12 });
 
   return (
-    <div style={{ display: "grid", gap: "68px", paddingTop: "36px" }}>
-      {/* SECTION 1 — SPLIT INSTITUTIONAL HERO */}
+    <div style={{ display: "grid", gap: "80px", paddingTop: "44px", paddingBottom: "32px" }}>
+      {/* SECTION 1 — DRAMATIC ANIMATED SPLIT HERO */}
       <section className="hero-aura">
         <div className="container-wide">
           <div className="grid-hero">
-            {/* Left Column: Narrative + CTAs + Trust Proofs */}
-            <div style={{ display: "grid", gap: "22px", alignContent: "center" }}>
+            {/* Left Narrative */}
+            <div className="anim-up" style={{ display: "grid", gap: "26px", alignContent: "center" }}>
               <div>
-                <span className="pill-volt" style={{ padding: "6px 13px", fontSize: "11px", letterSpacing: "0.08em" }}>
+                <span className="pill-volt" style={{ padding: "6px 14px", fontSize: "11px", letterSpacing: "0.08em" }}>
                   <span className="live-dot" />
-                  KINETIQ ELYSIUM 99901 · UNISWAP V4 DIRECT-TO-POOL
+                  KINETIQ ELYSIUM · UNISWAP V4 LAUNCHPAD
                 </span>
               </div>
 
@@ -110,16 +85,14 @@ export default async function HomePage(): Promise<JSX.Element> {
                 style={{
                   fontSize: "var(--text-hero)",
                   fontWeight: 800,
-                  lineHeight: 1.03,
+                  lineHeight: 1.04,
                   letterSpacing: "-0.035em",
                   color: "var(--text)",
                 }}
               >
-                Launch memes in{" "}
-                <span style={{ color: "var(--volt)", textShadow: "0 0 36px rgba(198, 246, 0, 0.24)" }}>HYPE</span>.
+                Launch in <span className="text-shimmer">HYPE</span>.
                 <br />
-                Pay holders real{" "}
-                <span style={{ color: "var(--volt)", textShadow: "0 0 36px rgba(198, 246, 0, 0.24)" }}>Stocks</span>.
+                Reward holders in <span className="text-shimmer">Real Stocks</span>.
               </h1>
 
               <p
@@ -127,319 +100,203 @@ export default async function HomePage(): Promise<JSX.Element> {
                   color: "var(--text-secondary)",
                   fontSize: "16px",
                   lineHeight: 1.65,
-                  maxWidth: "590px",
+                  maxWidth: "560px",
                 }}
               >
-                Permanent single-sided Uniswap V4 liquidity from block 1, 0 HYPE launch fee, unlocked creator fees with
-                multi-wallet splits, configurable anti-sniper linear decay, and 100% on-chain 1-hour streaming stock
-                dividends in{" "}
-                <span className="mono" style={{ color: "var(--volt-glow)", fontSize: "14px" }}>
-                  wNVDAx
-                </span>
-                ,{" "}
-                <span className="mono" style={{ color: "var(--volt-glow)", fontSize: "14px" }}>
-                  wSPYx
-                </span>
-                , and{" "}
-                <span className="mono" style={{ color: "var(--volt-glow)", fontSize: "14px" }}>
-                  EQTSLA
-                </span>
-                .
+                Zero launch fee, permanently locked Uniswap V4 liquidity from block 1, unlocked creator fees, and 100%
+                on-chain Stock Dividends.
               </p>
 
-              {/* Action Buttons */}
-              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px", paddingTop: "4px" }}>
-                <Link href="/create" className="btn-volt" style={{ padding: "13px 24px", fontSize: "14px" }}>
-                  Launch Token Free →
+              {/* CTAs */}
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "14px", paddingTop: "2px" }}>
+                <Link href="/create" className="btn-volt" style={{ padding: "14px 26px", fontSize: "15px" }}>
+                  Launch Token — Free
                 </Link>
-                <Link href="/explore" className="btn-ghost" style={{ padding: "13px 22px", fontSize: "14px" }}>
+                <Link href="/explore" className="btn-ghost" style={{ padding: "14px 24px", fontSize: "15px" }}>
                   Explore Markets
                 </Link>
                 <a
                   href={RELAY_BRIDGE_URL}
                   target="_blank"
                   rel="noreferrer"
-                  className="btn-subtle"
-                  style={{ padding: "12px 16px", fontSize: "13px" }}
+                  style={{
+                    fontSize: "13px",
+                    fontWeight: 600,
+                    color: "var(--text-dim)",
+                    padding: "8px 6px",
+                    transition: "color 150ms var(--ease-out)",
+                  }}
                 >
                   Bridge HYPE ↗
                 </a>
               </div>
 
-              {/* 3 Institutional Trust Proofs */}
+              {/* 3 Crisp Inline Highlight Chips */}
               <div
                 style={{
                   display: "flex",
                   flexWrap: "wrap",
                   alignItems: "center",
-                  gap: "18px",
-                  paddingTop: "10px",
-                  borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+                  gap: "10px",
+                  paddingTop: "6px",
                 }}
               >
-                <TrustProof label="0 HYPE Launch Fee" />
-                <TrustProof label="Permanent LP Lock" />
-                <TrustProof label="100% On-Chain Dividends" />
+                <HighlightChip label="0 HYPE Fee" />
+                <HighlightChip label="Permanent LP Lock" />
+                <HighlightChip label="50/30/20 $SENT Burn" />
               </div>
             </div>
 
-            {/* Right Column: Quant Yield Simulator in Volt Obsidian Glass */}
-            <div className="glass-card-volt" style={{ padding: "22px" }}>
-              <QuantYieldSimulator mode="hero" />
+            {/* Right Interactive Spotlight */}
+            <div className="anim-up anim-delay-2">
+              <RewardsPreview mode="hero" />
             </div>
           </div>
         </div>
       </section>
 
-      {/* SECTION 2 — PROTOCOL TELEMETRY STRIP (4 KPI CARDS) */}
-      <section className="container-wide">
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
-            gap: "14px",
-          }}
-        >
-          <TelemetryCard
-            label="PROTOCOL FEE"
-            value="0.40%"
-            sub="Flat V4 hook fee · zero hidden slippage"
-          />
-          <TelemetryCard
-            label="$SENT FLYWHEEL"
-            value="50 / 30 / 20"
-            sub="Burn $SENT · Marketing · Treasury"
-            accent
-          />
-          <TelemetryCard
-            label="TOTAL $SENT BURNED"
-            value={`${burnedSent} SENT`}
-            sub={`${flywheel.burnEvents.toLocaleString("en-US")} executed protocol burns`}
-            tone="up"
-          />
-          <TelemetryCard
-            label="LIVE ELYSIUM STOCK RAILS"
-            value={`${ORDERED_STOCK_RAILS.length} Assets`}
-            sub={stockRailsSummary}
-          />
+      {/* SECTION 2 — CONTINUOUS ANIMATED ELYSIUM TICKER MARQUEE */}
+      <section aria-label="Elysium highlights" className="marquee-wrap">
+        <div className="marquee-track">
+          {[0, 1].map((dup) => (
+            <div
+              key={dup}
+              aria-hidden={dup === 1}
+              style={{ display: "flex", alignItems: "center", gap: "16px", flexShrink: 0 }}
+            >
+              {MARQUEE_ITEMS.map((item) => (
+                <span
+                  key={`${dup}-${item.label}`}
+                  className={item.accent ? "pill-stock mono" : "pill mono"}
+                  style={{ padding: "6px 14px", fontSize: "12px" }}
+                >
+                  {item.accent && <span className="live-dot" style={{ width: "6px", height: "6px" }} />}
+                  {item.label}
+                </span>
+              ))}
+            </div>
+          ))}
         </div>
       </section>
 
-      {/* SECTION 3 — LIVE PRO MARKET BOARD */}
-      <section className="container-wide" style={{ display: "grid", gap: "20px" }}>
+      {/* SECTION 3 — LIVE MARKETS */}
+      <section className="container-wide anim-up anim-delay-1" style={{ display: "grid", gap: "24px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: "12px" }}>
           <div style={{ display: "grid", gap: "6px" }}>
-            <span className="eyebrow">ON-CHAIN UNISWAP V4 DISCOVERY</span>
-            <h2 className="section-title">Live Elysium Markets</h2>
+            <span className="eyebrow">DISCOVER ON ELYSIUM</span>
+            <h2 className="section-title">Live Markets</h2>
           </div>
-          <Link href="/explore" className="btn-subtle" style={{ padding: "9px 15px" }}>
-            Open Full Market Terminal →
+          <Link href="/explore" className="btn-subtle" style={{ padding: "9px 16px", fontSize: "13px" }}>
+            View all →
           </Link>
         </div>
 
         <ExploreBoard initialMarkets={markets} compact />
       </section>
 
-      {/* SECTION 4 — WHY SENT BEATS STANDARD LAUNCHPADS */}
-      <section className="container-wide" style={{ display: "grid", gap: "24px" }}>
-        <div style={{ display: "grid", gap: "6px", maxWidth: "680px" }}>
-          <span className="eyebrow">INSTITUTIONAL ARCHITECTURE</span>
-          <h2 className="section-title">Why SENT Beats Standard Launchpads</h2>
-          <p style={{ fontSize: "14px", color: "var(--text-dim)", lineHeight: 1.6 }}>
-            Engineered natively on Uniswap V4 hooks for Kinetiq Elysium (99901) — eliminating migration gaps, off-chain
-            reward custody, and sniper extraction.
-          </p>
-        </div>
-
-        {/* 3-Column Architectural Bento */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
-            gap: "16px",
-          }}
-        >
-          {PILLARS.map((pillar) => (
-            <div
-              key={pillar.index}
-              className="glass-card"
-              style={{
-                padding: "22px",
-                display: "grid",
-                gap: "12px",
-                alignContent: "start",
-              }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span className="eyebrow" style={{ fontSize: "10px" }}>
-                  {pillar.eyebrow}
-                </span>
-                <span className="mono" style={{ fontSize: "12px", color: "var(--text-dim)", fontWeight: 700 }}>
-                  {pillar.index}
-                </span>
-              </div>
-              <h3 style={{ fontSize: "18px", fontWeight: 700, letterSpacing: "-0.02em", lineHeight: 1.25 }}>
-                {pillar.title}
-              </h3>
-              <p style={{ fontSize: "13px", color: "var(--text-secondary)", lineHeight: 1.6 }}>
-                {pillar.body}
-              </p>
-            </div>
-          ))}
-        </div>
-
-        {/* Institutional Comparison Matrix */}
-        <div className="glass-card" style={{ overflowX: "auto" }}>
-          <table className="table-luxury">
-            <thead>
-              <tr>
-                <th style={{ width: "22%" }}>Architecture Dimension</th>
-                <th style={{ color: "var(--volt)", width: "44%" }}>SENT v2 (Elysium Uniswap V4)</th>
-                <th style={{ width: "34%" }}>Legacy Bonding Curves</th>
-              </tr>
-            </thead>
-            <tbody>
-              {COMPARISON_ROWS.map((row) => (
-                <tr key={row.dimension}>
-                  <td style={{ fontWeight: 700, color: "var(--text)" }}>{row.dimension}</td>
-                  <td>
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", color: "var(--text)", fontWeight: 600 }}>
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          width: "18px",
-                          height: "18px",
-                          borderRadius: "999px",
-                          background: "rgba(198, 246, 0, 0.14)",
-                          border: "1px solid rgba(198, 246, 0, 0.4)",
-                          color: "var(--volt)",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontSize: "11px",
-                          flexShrink: 0,
-                        }}
-                      >
-                        ✓
-                      </span>
-                      {row.sent}
-                    </span>
-                  </td>
-                  <td style={{ color: "var(--text-dim)" }}>
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          width: "16px",
-                          height: "16px",
-                          borderRadius: "999px",
-                          background: "rgba(255, 255, 255, 0.04)",
-                          border: "1px solid var(--border)",
-                          color: "var(--text-dim)",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontSize: "10px",
-                          flexShrink: 0,
-                        }}
-                      >
-                        ×
-                      </span>
-                      {row.legacy}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* SECTION 5 — LIVE ELYSIUM STOCK DIVIDEND RAILS */}
-      <section className="container-wide" style={{ display: "grid", gap: "20px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: "12px" }}>
-          <div style={{ display: "grid", gap: "6px" }}>
-            <span className="eyebrow">VERIFIED 1-HOP V4 LIQUIDITY RAILS</span>
-            <h2 className="section-title">Live Elysium Stock Dividend Rails</h2>
-            <p style={{ fontSize: "14px", color: "var(--text-dim)" }}>
-              Every enabled asset routes autonomously through live Uniswap V4 pools on Kinetiq Elysium (99901) with
-              1-hour linear on-chain dividend streaming.
-            </p>
-          </div>
-          <Link href="/create?preset=stock_dividend" className="btn-volt" style={{ padding: "10px 18px", fontSize: "13px" }}>
-            Configure Stock Vault →
-          </Link>
+      {/* SECTION 4 — 3 SCULPTURAL ANIMATED FEATURE CARDS */}
+      <section className="container-wide" style={{ display: "grid", gap: "28px" }}>
+        <div className="anim-up" style={{ display: "grid", gap: "8px", maxWidth: "560px" }}>
+          <span className="eyebrow">BUILT FOR ELYSIUM</span>
+          <h2 className="section-title">Everything a modern launchpad should be.</h2>
         </div>
 
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
-            gap: "14px",
+            gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))",
+            gap: "20px",
           }}
         >
-          {ORDERED_STOCK_RAILS.map((asset) => {
-            const isStock = asset.kind === "stock";
+          {FEATURES.map((feat, idx) => {
+            const delayClass =
+              idx === 0 ? "anim-delay-1" : idx === 1 ? "anim-delay-2" : "anim-delay-3";
             return (
               <div
-                key={asset.symbol}
-                className="glass-card"
+                key={feat.id}
+                className={`glass-card-interactive anim-up ${delayClass}`}
                 style={{
-                  padding: "18px",
+                  padding: "28px",
                   display: "grid",
-                  gap: "12px",
-                  borderColor: isStock ? "rgba(198, 246, 0, 0.2)" : "var(--border)",
+                  gap: "16px",
+                  alignContent: "start",
                 }}
               >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                  <span
-                    className="mono"
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div
                     style={{
-                      fontSize: "17px",
-                      fontWeight: 800,
-                      color: isStock ? "var(--volt-glow)" : "var(--text)",
+                      width: "44px",
+                      height: "44px",
+                      borderRadius: "12px",
+                      background: "rgba(198, 246, 0, 0.1)",
+                      border: "1px solid rgba(198, 246, 0, 0.28)",
+                      color: "var(--volt)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
                     }}
                   >
-                    {asset.symbol}
-                  </span>
-                  <span className={isStock ? "pill-stock" : "pill"} style={{ fontSize: "9px", padding: "3px 8px" }}>
-                    {formatAssetKind(asset.kind)}
+                    {feat.icon}
+                  </div>
+                  <span className="eyebrow" style={{ fontSize: "10px", opacity: 0.85 }}>
+                    {feat.eyebrow}
                   </span>
                 </div>
 
-                <div style={{ display: "grid", gap: "3px" }}>
-                  <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--text-secondary)" }}>
-                    {asset.name}
-                  </div>
-                  <div className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
-                    {asset.native ? "Native Gas Currency" : truncateAddress(asset.address, 6, 4)}
-                  </div>
-                </div>
+                <h3 style={{ fontSize: "20px", fontWeight: 800, letterSpacing: "-0.025em", lineHeight: 1.2 }}>
+                  {feat.title}
+                </h3>
 
-                <div
-                  style={{
-                    paddingTop: "10px",
-                    borderTop: "1px solid rgba(255, 255, 255, 0.06)",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "7px",
-                  }}
-                >
-                  <span className="live-dot-up" style={{ width: "6px", height: "6px" }} />
-                  <span className="mono" style={{ fontSize: "10px", fontWeight: 700, color: "var(--up)", letterSpacing: "0.05em" }}>
-                    LIVE 1-HOP V4 POOL
-                  </span>
-                </div>
+                <p style={{ fontSize: "14px", color: "var(--text-secondary)", lineHeight: 1.65 }}>
+                  {feat.body}
+                </p>
               </div>
             );
           })}
+        </div>
+      </section>
+
+      {/* SECTION 5 — CLEAN BOTTOM LAUNCH BANNER */}
+      <section className="container-wide anim-up anim-delay-2">
+        <div
+          className="glass-card-volt card-beam"
+          style={{
+            padding: "40px 36px",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "24px",
+          }}
+        >
+          <div style={{ display: "grid", gap: "8px", maxWidth: "580px" }}>
+            <span className="eyebrow">0 HYPE TO DEPLOY</span>
+            <h2
+              style={{
+                fontSize: "clamp(1.6rem, 3vw, 2.35rem)",
+                fontWeight: 800,
+                letterSpacing: "-0.03em",
+                lineHeight: 1.1,
+                color: "var(--text)",
+              }}
+            >
+              Ready to launch on <span className="text-shimmer">Elysium</span>?
+            </h2>
+            <p style={{ fontSize: "15px", color: "var(--text-secondary)", lineHeight: 1.6 }}>
+              Deploy a permanent Uniswap V4 pool with live Stock Dividends in under a minute.
+            </p>
+          </div>
+
+          <Link href="/create" className="btn-volt" style={{ padding: "15px 28px", fontSize: "15px" }}>
+            Open Launch Studio →
+          </Link>
         </div>
       </section>
     </div>
   );
 }
 
-function TrustProof({ label }: { readonly label: string }): JSX.Element {
+function HighlightChip({ label }: { readonly label: string }): JSX.Element {
   return (
     <span
       className="mono"
@@ -447,64 +304,17 @@ function TrustProof({ label }: { readonly label: string }): JSX.Element {
         display: "inline-flex",
         alignItems: "center",
         gap: "7px",
+        padding: "6px 12px",
+        borderRadius: "999px",
+        background: "rgba(255, 255, 255, 0.035)",
+        border: "1px solid rgba(255, 255, 255, 0.09)",
         fontSize: "12px",
         fontWeight: 600,
         color: "var(--text-secondary)",
       }}
     >
-      <span
-        aria-hidden="true"
-        style={{
-          width: "16px",
-          height: "16px",
-          borderRadius: "999px",
-          background: "rgba(198, 246, 0, 0.14)",
-          border: "1px solid rgba(198, 246, 0, 0.45)",
-          color: "var(--volt)",
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          fontSize: "10px",
-          fontWeight: 800,
-        }}
-      >
-        ✓
-      </span>
+      <span style={{ color: "var(--volt)", fontWeight: 800 }}>✓</span>
       {label}
     </span>
-  );
-}
-
-function TelemetryCard({
-  label,
-  value,
-  sub,
-  accent = false,
-  tone = "default",
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly sub: string;
-  readonly accent?: boolean;
-  readonly tone?: "default" | "up";
-}): JSX.Element {
-  const valueColor = accent ? "var(--volt)" : tone === "up" ? "var(--up)" : "var(--text)";
-  return (
-    <div
-      className={accent ? "glass-card-volt" : "glass-card"}
-      style={{
-        padding: "20px 22px",
-        display: "grid",
-        gap: "6px",
-      }}
-    >
-      <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)", letterSpacing: "0.08em", fontWeight: 600 }}>
-        {label}
-      </span>
-      <span className="kpi-value" style={{ fontSize: "clamp(1.35rem, 2vw, 1.75rem)", color: valueColor, lineHeight: 1.15 }}>
-        {value}
-      </span>
-      <span style={{ fontSize: "12px", color: "var(--text-dim)", lineHeight: 1.45 }}>{sub}</span>
-    </div>
   );
 }

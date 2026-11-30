@@ -12,120 +12,133 @@ export default async function ExplorePage({
 }): Promise<JSX.Element> {
   const sp = await searchParams;
   const filter = sp.filter ?? "all";
-  const sort = sp.sort ?? "volume";
+  const sort = sp.sort ?? "trending";
 
-  // Fetch the full indexed set so summary telemetry and instant client filter tabs stay exact.
   const markets = await getMarkets({ limit: 100 });
 
   const totalPools = markets.length;
   const graduatedCount = markets.filter((m) => m.graduated).length;
-  const stockDividendCount = markets.filter((m) => m.holderBps > 0).length;
+  const stockRewardCount = markets.filter((m) => m.holderBps > 0).length;
 
   return (
-    <div style={{ display: "grid", gap: "32px", paddingTop: "36px" }}>
-      {/* Institutional Header + Live Summary Stats */}
+    <div style={{ display: "grid", gap: "36px", paddingTop: "40px", paddingBottom: "32px" }}>
+      {/* Clean Animated Header */}
       <section className="hero-aura">
-        <div className="container-wide" style={{ display: "grid", gap: "24px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: "18px" }}>
-            <div style={{ display: "grid", gap: "10px", maxWidth: "700px" }}>
+        <div className="container-wide" style={{ display: "grid", gap: "28px" }}>
+          <div
+            className="anim-up"
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "flex-end",
+              flexWrap: "wrap",
+              gap: "20px",
+            }}
+          >
+            <div style={{ display: "grid", gap: "12px", maxWidth: "660px" }}>
               <div>
-                <span className="pill-volt" style={{ padding: "5px 12px", fontSize: "10px", letterSpacing: "0.08em" }}>
+                <span className="pill-volt" style={{ padding: "6px 13px", fontSize: "11px", letterSpacing: "0.08em" }}>
                   <span className="live-dot" />
-                  KINETIQ ELYSIUM 99901 · DIRECT-TO-POOL MARKETS
+                  KINETIQ ELYSIUM · LIVE MARKETS
                 </span>
               </div>
+
               <h1
                 style={{
-                  fontSize: "clamp(1.9rem, 3.6vw, 2.85rem)",
+                  fontSize: "clamp(2.1rem, 4vw, 3.1rem)",
                   fontWeight: 800,
-                  letterSpacing: "-0.03em",
-                  lineHeight: 1.08,
+                  letterSpacing: "-0.035em",
+                  lineHeight: 1.06,
                   color: "var(--text)",
                 }}
               >
-                Explore Elysium V4 Markets
+                Explore <span className="text-shimmer">Elysium</span> Markets
               </h1>
+
               <p style={{ fontSize: "15px", color: "var(--text-secondary)", lineHeight: 1.6 }}>
-                Every pool launches directly onto Uniswap V4 PoolManager with permanently locked liquidity, unlocked
-                creator fees, and optional 1-hour streaming Stock Dividends.
+                Discover permanently locked Uniswap V4 pools streaming real stock dividends and nonstop burns.
               </p>
             </div>
 
             <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
-              <Link href="/flywheel" className="btn-ghost" style={{ padding: "11px 18px", fontSize: "13px" }}>
+              <Link href="/flywheel" className="btn-ghost" style={{ padding: "12px 18px", fontSize: "13px" }}>
                 $SENT Flywheel
               </Link>
-              <Link href="/create" className="btn-volt" style={{ padding: "11px 20px", fontSize: "13px" }}>
-                + Launch Token Free
+              <Link href="/create" className="btn-volt" style={{ padding: "12px 22px", fontSize: "13px" }}>
+                Launch Token — Free
               </Link>
             </div>
           </div>
 
-          {/* Live Stats Summary Strip */}
+          {/* Compact Live Counters */}
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-              gap: "14px",
+              gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+              gap: "16px",
             }}
           >
-            <SummaryTile
-              label="TOTAL INDEXED POOLS"
+            <CounterCard
+              label="LIVE POOLS"
               value={totalPools.toLocaleString("en-US")}
-              sub="Verified Elysium 99901 V4 pools"
+              sub="Uniswap V4 · Elysium 99901"
+              delayClass="anim-delay-1"
             />
-            <SummaryTile
+            <CounterCard
               label="GRADUATED"
               value={graduatedCount.toLocaleString("en-US")}
-              sub="Full-range permanent V4 LP"
+              sub="Full-range permanent LP"
               tone="up"
+              delayClass="anim-delay-2"
             />
-            <SummaryTile
-              label="STOCK DIVIDEND PAYERS"
-              value={stockDividendCount.toLocaleString("en-US")}
+            <CounterCard
+              label="STOCK REWARDS"
+              value={stockRewardCount.toLocaleString("en-US")}
               sub="Streaming wNVDAx · wSPYx · EQTSLA"
-              accent
+              tone="volt"
+              delayClass="anim-delay-3"
             />
           </div>
         </div>
       </section>
 
-      {/* Full Interactive Market Board */}
-      <section className="container-wide">
+      {/* Interactive Market Directory */}
+      <section className="container-wide anim-up anim-delay-2">
         <ExploreBoard initialMarkets={markets} initialFilter={filter} initialSort={sort} />
       </section>
     </div>
   );
 }
 
-function SummaryTile({
+function CounterCard({
   label,
   value,
   sub,
-  accent = false,
   tone = "default",
+  delayClass,
 }: {
   readonly label: string;
   readonly value: string;
   readonly sub: string;
-  readonly accent?: boolean;
-  readonly tone?: "default" | "up";
+  readonly tone?: "default" | "volt" | "up";
+  readonly delayClass: string;
 }): JSX.Element {
-  const color = accent ? "var(--volt)" : tone === "up" ? "var(--up)" : "var(--text)";
+  const color =
+    tone === "volt" ? "var(--volt)" : tone === "up" ? "var(--up)" : "var(--text)";
 
   return (
     <div
-      className={accent ? "glass-card-volt" : "glass-card"}
+      className={`${tone === "volt" ? "glass-card-volt" : "glass-card"} anim-up ${delayClass}`}
       style={{
-        padding: "18px 20px",
+        padding: "20px 22px",
         display: "grid",
-        gap: "4px",
+        gap: "5px",
       }}
     >
-      <span className="mono" style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "0.08em", fontWeight: 600 }}>
+      <span className="mono" style={{ fontSize: "10px", fontWeight: 700, letterSpacing: "0.08em", color: "var(--text-dim)" }}>
         {label}
       </span>
-      <span className="kpi-value" style={{ fontSize: "26px", color, lineHeight: 1.15 }}>
+      <span className="kpi-value" style={{ fontSize: "28px", color, lineHeight: 1.15 }}>
         {value}
       </span>
       <span style={{ fontSize: "12px", color: "var(--text-dim)" }}>{sub}</span>

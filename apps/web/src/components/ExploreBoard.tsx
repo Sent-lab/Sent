@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import type { MarketView } from "../lib/api.ts";
+import { parseTokenMetadata } from "../lib/metadata.ts";
 import { MarketCard } from "./MarketCard.tsx";
 import type { JSX } from "react";
 
@@ -14,8 +15,8 @@ export interface ExploreBoardProps {
 }
 
 type FilterKey = "all" | "stocks_dividend" | "graduated" | "new";
-type SortKey = "volume" | "new" | "graduation";
-type ViewMode = "grid" | "table";
+type SortKey = "trending" | "new" | "progress";
+type ViewMode = "grid" | "list";
 
 function parseFilter(value: string | undefined): FilterKey {
   if (value === "stocks_dividend" || value === "graduated" || value === "new") return value;
@@ -23,8 +24,9 @@ function parseFilter(value: string | undefined): FilterKey {
 }
 
 function parseSort(value: string | undefined): SortKey {
-  if (value === "new" || value === "graduation" || value === "volume") return value;
-  return "volume";
+  if (value === "new") return "new";
+  if (value === "graduation" || value === "progress") return "progress";
+  return "trending";
 }
 
 function safeBigInt(raw: string): bigint {
@@ -43,82 +45,57 @@ function formatMcapCompact(value: number): string {
   return value.toFixed(2);
 }
 
-interface BlueprintSpec {
+interface StarterTemplate {
   readonly id: string;
   readonly title: string;
   readonly href: string;
-  readonly pair: string;
-  readonly taxLabel: string;
-  readonly badge: string;
-  readonly badgeStyle: "stock" | "volt";
-  readonly description: string;
-  readonly creatorPct: number;
-  readonly burnPct: number;
-  readonly holderPct: number;
-  readonly rewardLabel: string | null;
-  readonly extraTag?: string;
+  readonly pill: string;
+  readonly pillVariant: "stock" | "volt" | "neutral";
+  readonly subtitle: string;
+  readonly specs: string;
 }
 
-const BLUEPRINTS: readonly BlueprintSpec[] = [
+const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   {
-    id: "nvda",
-    title: "NVIDIA Dividend Engine",
+    id: "stock_dividend",
+    title: "Stock Dividend Token",
     href: "/create?preset=stock_dividend",
-    pair: "HYPE Pair",
-    taxLabel: "5% Tax",
-    badge: "PAYS wNVDAx",
-    badgeStyle: "stock",
-    description:
-      "Auto-swaps 50% of vault tax via live 1-hop Elysium V4 pools into tokenized NVIDIA equity streamed hourly to holders.",
-    creatorPct: 20,
-    burnPct: 30,
-    holderPct: 50,
-    rewardLabel: "50% wNVDAx",
+    pill: "Pays wNVDAx",
+    pillVariant: "stock",
+    subtitle: "Streams real tokenized NVIDIA equity directly to holders every hour on-chain.",
+    specs: "5% Tax · 50% wNVDAx · 30% Burn · 20% Creator",
   },
   {
     id: "deflationary",
-    title: "Hyper-Deflationary Meme",
+    title: "Buyback & Burn Meme",
     href: "/create?preset=deflationary",
-    pair: "HYPE Pair",
-    taxLabel: "3% Tax",
-    badge: "70% BUYBACK & BURN",
-    badgeStyle: "volt",
-    description:
-      "Aggressive on-chain supply contraction with 70% permanent buyback-and-burn and 30% unlocked block-1 creator revenue.",
-    creatorPct: 30,
-    burnPct: 70,
-    holderPct: 0,
-    rewardLabel: null,
+    pill: "70% Burn",
+    pillVariant: "volt",
+    subtitle: "Nonstop supply contraction with 70% permanent buyback-and-burn and unlocked creator fees.",
+    specs: "3% Tax · 70% Burn · 30% Creator",
   },
   {
-    id: "antisniper",
-    title: "Anti-Sniper Fortress",
-    href: "/create?preset=antisniper",
-    pair: "HYPE Pair",
-    taxLabel: "5% Tax · 15m 50%→0%",
-    badge: "PAYS wSPYx",
-    badgeStyle: "stock",
-    description:
-      "Linear 15-minute anti-sniper decay curve (50% → 0%) with dev-buy exemption and 50% S&P 500 xStock dividend streaming.",
-    creatorPct: 20,
-    burnPct: 30,
-    holderPct: 50,
-    rewardLabel: "50% wSPYx",
-    extraTag: "15M LINEAR DECAY",
+    id: "fair_launch",
+    title: "Zero-Tax Fair Launch",
+    href: "/create?preset=fair_launch",
+    pill: "0% Tax",
+    pillVariant: "neutral",
+    subtitle: "Pure frictionless Uniswap V4 pool with permanently locked liquidity from block 1.",
+    specs: "0% Tax · Permanent V4 LP · 0 HYPE Fee",
   },
 ] as const;
 
 const FILTER_OPTIONS: readonly { readonly key: FilterKey; readonly label: string }[] = [
   { key: "all", label: "All" },
-  { key: "stocks_dividend", label: "Stock Dividends ★" },
+  { key: "stocks_dividend", label: "Stock Rewards" },
   { key: "graduated", label: "Graduated" },
   { key: "new", label: "New" },
 ] as const;
 
 const SORT_OPTIONS: readonly { readonly key: SortKey; readonly label: string }[] = [
-  { key: "volume", label: "Volume" },
+  { key: "trending", label: "Trending" },
   { key: "new", label: "Newest" },
-  { key: "graduation", label: "Graduation %" },
+  { key: "progress", label: "Progress" },
 ] as const;
 
 export function ExploreBoard({
@@ -130,7 +107,7 @@ export function ExploreBoard({
   const [query, setQuery] = useState<string>("");
   const [filter, setFilter] = useState<FilterKey>(() => parseFilter(initialFilter));
   const [sort, setSort] = useState<SortKey>(() => parseSort(initialSort));
-  const [view, setView] = useState<ViewMode>(compact ? "grid" : "table");
+  const [view, setView] = useState<ViewMode>("grid");
 
   const filteredMarkets = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -149,12 +126,12 @@ export function ExploreBoard({
       if (sort === "new" || filter === "new") {
         if (b.launchedAt !== a.launchedAt) return b.launchedAt - a.launchedAt;
       }
-      if (sort === "graduation") {
+      if (sort === "progress") {
         if (b.graduationProgressBps !== a.graduationProgressBps) {
           return b.graduationProgressBps - a.graduationProgressBps;
         }
       }
-      if (sort === "volume") {
+      if (sort === "trending") {
         const volA = safeBigInt(a.volumeQuote);
         const volB = safeBigInt(b.volumeQuote);
         if (volB !== volA) return volB > volA ? 1 : -1;
@@ -167,8 +144,8 @@ export function ExploreBoard({
   }, [initialMarkets, query, filter, sort, compact]);
 
   return (
-    <div style={{ display: "grid", gap: "18px" }}>
-      {/* Institutional Control Bar */}
+    <div style={{ display: "grid", gap: "22px" }}>
+      {/* Clean Breathable Control Bar */}
       <div
         className="glass-card"
         style={{
@@ -180,8 +157,8 @@ export function ExploreBoard({
           gap: "12px",
         }}
       >
-        {/* Search Input */}
-        <div style={{ position: "relative", flex: "1 1 240px", maxWidth: "360px", minWidth: "200px" }}>
+        {/* Search */}
+        <div style={{ position: "relative", flex: "1 1 220px", maxWidth: "340px", minWidth: "190px" }}>
           <svg
             width="15"
             height="15"
@@ -204,14 +181,14 @@ export function ExploreBoard({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search symbol, name, token, wNVDAx…"
+            placeholder="Search tokens, wNVDAx, address…"
             className="input-luxury"
             style={{ padding: "9px 12px 9px 36px", fontSize: "13px" }}
-            aria-label="Filter markets"
+            aria-label="Search markets"
           />
         </div>
 
-        {/* Category Filter Pills */}
+        {/* Filter Pills */}
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px" }}>
           {FILTER_OPTIONS.map((opt) => {
             const active = filter === opt.key;
@@ -221,14 +198,14 @@ export function ExploreBoard({
                 type="button"
                 onClick={() => setFilter(opt.key)}
                 style={{
-                  padding: "7px 12px",
+                  padding: "7px 13px",
                   borderRadius: "999px",
                   fontSize: "12px",
                   fontWeight: 700,
                   background: active ? "var(--volt)" : "rgba(255, 255, 255, 0.04)",
                   color: active ? "#050607" : "var(--text-secondary)",
-                  border: active ? "1px solid rgba(232, 255, 120, 0.7)" : "1px solid var(--border)",
-                  transition: "all 140ms var(--ease-out)",
+                  border: active ? "1px solid rgba(232, 255, 120, 0.75)" : "1px solid var(--border)",
+                  transition: "all 160ms var(--ease-out)",
                 }}
               >
                 {opt.label}
@@ -237,7 +214,7 @@ export function ExploreBoard({
           })}
         </div>
 
-        {/* Sort + View Switcher */}
+        {/* Sort + Grid/List Toggle */}
         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
           <div
             style={{
@@ -265,6 +242,7 @@ export function ExploreBoard({
                     fontWeight: active ? 700 : 500,
                     background: active ? "rgba(198, 246, 0, 0.14)" : "transparent",
                     color: active ? "var(--volt)" : "var(--text-dim)",
+                    transition: "all 150ms var(--ease-out)",
                   }}
                 >
                   {opt.label}
@@ -307,14 +285,14 @@ export function ExploreBoard({
             </button>
             <button
               type="button"
-              onClick={() => setView("table")}
-              aria-pressed={view === "table"}
-              title="Table view"
+              onClick={() => setView("list")}
+              aria-pressed={view === "list"}
+              title="List view"
               style={{
                 padding: "6px 9px",
                 borderRadius: "7px",
-                background: view === "table" ? "rgba(255, 255, 255, 0.1)" : "transparent",
-                color: view === "table" ? "var(--volt)" : "var(--text-dim)",
+                background: view === "list" ? "rgba(255, 255, 255, 0.1)" : "transparent",
+                color: view === "list" ? "var(--volt)" : "var(--text-dim)",
               }}
             >
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -325,25 +303,25 @@ export function ExploreBoard({
         </div>
       </div>
 
-      {/* Main Content Area */}
+      {/* Content */}
       {initialMarkets.length === 0 ? (
-        <PreGenesisBlueprintShowcase />
+        <GenesisEmptyState />
       ) : filteredMarkets.length === 0 ? (
         <div
-          className="glass-card"
+          className="glass-card anim-up"
           style={{
-            padding: "40px 24px",
+            padding: "48px 24px",
             textAlign: "center",
             display: "grid",
             justifyItems: "center",
             gap: "12px",
           }}
         >
-          <div style={{ fontSize: "16px", fontWeight: 700, color: "var(--text)" }}>
-            No live markets match your current filter
+          <div style={{ fontSize: "17px", fontWeight: 700, color: "var(--text)" }}>
+            No markets match your filter
           </div>
           <div style={{ fontSize: "13px", color: "var(--text-dim)" }}>
-            Adjust your search query or category filter to view indexed Elysium V4 pools.
+            Try another search term or switch back to all live Elysium pools.
           </div>
           <button
             type="button"
@@ -361,7 +339,7 @@ export function ExploreBoard({
           style={{
             display: "grid",
             gridTemplateColumns: "repeat(auto-fill, minmax(310px, 1fr))",
-            gap: "16px",
+            gap: "18px",
           }}
         >
           {filteredMarkets.map((market) => (
@@ -374,46 +352,61 @@ export function ExploreBoard({
             <thead>
               <tr>
                 <th>Token</th>
-                <th>Market Cap</th>
+                <th>MCap</th>
                 <th>Tax</th>
-                <th>Vault Allocation</th>
-                <th>Graduation</th>
+                <th>Rewards</th>
+                <th>Progress</th>
                 <th style={{ textAlign: "right" }}>Swaps</th>
-                <th style={{ textAlign: "right" }}>Action</th>
+                <th style={{ textAlign: "right" }}>Trade</th>
               </tr>
             </thead>
             <tbody>
               {filteredMarkets.map((m) => {
                 const progressPct = Math.min(100, Math.max(0, m.graduationProgressBps / 100));
-                const creatorPct = Math.round(m.creatorBps / 100);
-                const burnPct = Math.round(m.buybackBurnBps / 100);
-                const holderPct = Math.round(m.holderBps / 100);
+                const meta = parseTokenMetadata(m.metadataUri);
                 return (
                   <tr key={m.poolId}>
                     <td>
                       <Link
                         href={`/t/${m.token}`}
-                        style={{ display: "flex", alignItems: "center", gap: "10px", textDecoration: "none" }}
+                        style={{ display: "flex", alignItems: "center", gap: "11px", textDecoration: "none" }}
                       >
-                        <span
-                          className="mono"
-                          style={{
-                            width: "30px",
-                            height: "30px",
-                            borderRadius: "999px",
-                            border: "1px solid rgba(198, 246, 0, 0.35)",
-                            background: "rgba(198, 246, 0, 0.08)",
-                            color: "var(--volt-glow)",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            fontSize: "11px",
-                            fontWeight: 700,
-                            flexShrink: 0,
-                          }}
-                        >
-                          {m.symbol.slice(0, 2).toUpperCase()}
-                        </span>
+                        {meta.image ? (
+                          <img
+                            src={meta.image}
+                            alt={`${m.symbol} token`}
+                            width={34}
+                            height={34}
+                            style={{
+                              width: "34px",
+                              height: "34px",
+                              borderRadius: "10px",
+                              objectFit: "cover",
+                              border: "1px solid rgba(255, 255, 255, 0.14)",
+                              flexShrink: 0,
+                            }}
+                          />
+                        ) : (
+                          <span
+                            className="mono"
+                            style={{
+                              width: "34px",
+                              height: "34px",
+                              borderRadius: "10px",
+                              border: "1px solid rgba(198, 246, 0, 0.35)",
+                              background: "rgba(198, 246, 0, 0.08)",
+                              color: "var(--volt-glow)",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              fontSize: "11px",
+                              fontWeight: 700,
+                              flexShrink: 0,
+                            }}
+                          >
+                            {m.symbol.slice(0, 2).toUpperCase()}
+                          </span>
+                        )}
                         <span style={{ display: "grid", gap: "1px" }}>
                           <span style={{ fontWeight: 700, color: "var(--text)" }}>
                             ${m.symbol}{" "}
@@ -429,25 +422,21 @@ export function ExploreBoard({
                       {formatMcapCompact(m.marketCapQuote)}{" "}
                       <span style={{ color: "var(--text-dim)", fontWeight: 400 }}>{m.quoteSymbol}</span>
                     </td>
-                    <td className="mono num">
-                      {(m.creatorFeePips / 10_000).toFixed(1)}%
-                      {m.feeLocked && (
-                        <span style={{ marginLeft: "6px", color: "var(--up)", fontSize: "11px" }} title="Fee permanently locked">
-                          LOCKED
+                    <td className="mono num">{(m.creatorFeePips / 10_000).toFixed(1)}%</td>
+                    <td>
+                      {m.holderBps > 0 ? (
+                        <span className="pill-stock" style={{ padding: "3px 9px", fontSize: "10px" }}>
+                          Pays {m.rewardSymbol}
+                        </span>
+                      ) : m.buybackBurnBps > 0 ? (
+                        <span className="pill-volt mono" style={{ padding: "3px 9px", fontSize: "10px" }}>
+                          Buyback &amp; Burn
+                        </span>
+                      ) : (
+                        <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
+                          0% Tax
                         </span>
                       )}
-                    </td>
-                    <td>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                        <span className="mono" style={{ fontSize: "11px", color: "var(--text-secondary)" }}>
-                          C {creatorPct}% · B {burnPct}% · H {holderPct}%
-                        </span>
-                        {m.holderBps > 0 && (
-                          <span className="pill-stock" style={{ padding: "2px 8px", fontSize: "10px" }}>
-                            PAYS {m.rewardSymbol}
-                          </span>
-                        )}
-                      </div>
                     </td>
                     <td style={{ minWidth: "150px" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -459,7 +448,11 @@ export function ExploreBoard({
                         </div>
                         <span
                           className="mono"
-                          style={{ fontSize: "11px", fontWeight: 600, color: m.graduated ? "var(--up)" : "var(--text-secondary)" }}
+                          style={{
+                            fontSize: "11px",
+                            fontWeight: 600,
+                            color: m.graduated ? "var(--up)" : "var(--text-secondary)",
+                          }}
                         >
                           {m.graduated ? "Graduated" : `${progressPct.toFixed(0)}%`}
                         </span>
@@ -484,187 +477,130 @@ export function ExploreBoard({
   );
 }
 
-function PreGenesisBlueprintShowcase(): JSX.Element {
+function GenesisEmptyState(): JSX.Element {
   return (
-    <div style={{ display: "grid", gap: "18px" }}>
-      {/* Genesis Ready Banner Header */}
+    <div style={{ display: "grid", gap: "22px" }}>
+      {/* Featured Official $SENT Genesis Card */}
       <div
-        className="glass-card"
+        className="glass-card-volt card-beam anim-up"
         style={{
-          padding: "16px 20px",
+          padding: "28px",
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
           flexWrap: "wrap",
-          gap: "12px",
-          borderColor: "rgba(198, 246, 0, 0.22)",
+          gap: "24px",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-          <span className="live-dot" />
-          <span className="eyebrow" style={{ fontSize: "11px" }}>
-            GENESIS READY · DEPLOY FIRST ELYSIUM V4 POOLS
-          </span>
-          <span className="pill mono" style={{ fontSize: "10px" }}>
-            0 LIVE POOLS INDEXED YET
-          </span>
-        </div>
-        <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
-          Verified blueprint templates below — zero simulated volume, 100% on-chain deploy ready
-        </span>
-      </div>
-
-      {/* Featured Official $SENT Genesis Blueprint */}
-      <div
-        className="glass-card-volt"
-        style={{
-          padding: "24px",
-          display: "grid",
-          gap: "18px",
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "16px", flexWrap: "wrap" }}>
-          <div style={{ display: "grid", gap: "8px", maxWidth: "680px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-              <span className="pill-volt mono">BLUEPRINT TEMPLATE</span>
-              <span className="pill-up mono">PROTOCOL FLYWHEEL ANCHOR</span>
-            </div>
-            <h3 style={{ fontSize: "clamp(1.25rem, 2.2vw, 1.65rem)", fontWeight: 800, letterSpacing: "-0.025em", color: "var(--text)" }}>
-              Official <span style={{ color: "var(--volt)" }}>$SENT</span> Genesis Blueprint
-            </h3>
-            <p style={{ fontSize: "14px", color: "var(--text-secondary)", lineHeight: 1.6 }}>
-              The protocol&apos;s deflationary anchor pool on Kinetiq Elysium (99901). Pairs permanently locked Uniswap V4
-              single-sided liquidity with a 100% Buyback &amp; Burn vault — amplified by 50% of the 0.40% protocol hook
-              fee from every SENT pool on-chain.
-            </p>
+        <div style={{ display: "grid", gap: "10px", maxWidth: "620px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <span className="pill-volt mono">
+              <span className="live-dot" />
+              OFFICIAL $SENT GENESIS
+            </span>
+            <span className="pill mono" style={{ fontSize: "10px" }}>
+              50 / 30 / 20 FLYWHEEL
+            </span>
           </div>
 
-          <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
-            <Link href="/flywheel" className="btn-ghost" style={{ padding: "10px 16px", fontSize: "13px" }}>
-              Inspect Flywheel
-            </Link>
-            <Link href="/create" className="btn-volt" style={{ padding: "10px 18px", fontSize: "13px" }}>
-              Launch Studio →
-            </Link>
-          </div>
-        </div>
-
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-            gap: "10px",
-          }}
-        >
-          <BlueprintStat label="VAULT ALLOCATION" value="100% Buyback & Burn" accent />
-          <BlueprintStat label="GLOBAL FLYWHEEL FEED" value="0.40% Hook → 50% Burn" />
-          <BlueprintStat label="LIQUIDITY STRUCTURE" value="Permanent V4 LP Lock" />
-          <BlueprintStat label="BURN DESTINATION" value="0x000…dEaD (Immutable)" />
-        </div>
-      </div>
-
-      {/* 3 Clickable Stock-Vault Blueprint Cards */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))",
-          gap: "16px",
-        }}
-      >
-        {BLUEPRINTS.map((bp) => (
-          <Link
-            key={bp.id}
-            href={bp.href}
-            className="glass-card-interactive"
+          <h3
             style={{
-              padding: "20px",
-              display: "grid",
-              gap: "14px",
-              alignContent: "space-between",
-              textDecoration: "none",
+              fontSize: "clamp(1.35rem, 2.4vw, 1.85rem)",
+              fontWeight: 800,
+              letterSpacing: "-0.025em",
+              lineHeight: 1.15,
               color: "var(--text)",
             }}
           >
-            <div style={{ display: "grid", gap: "12px" }}>
-              {/* Template label + reward badge */}
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                <span className="pill mono" style={{ fontSize: "10px", letterSpacing: "0.06em" }}>
-                  BLUEPRINT TEMPLATE
-                </span>
-                <span className={bp.badgeStyle === "stock" ? "pill-stock" : "pill-volt"} style={{ fontSize: "10px" }}>
-                  {bp.badge}
-                </span>
-              </div>
+            Be First to Launch on <span className="text-shimmer">Elysium</span>.
+          </h3>
 
-              {/* Title + Pair / Tax specs */}
-              <div style={{ display: "grid", gap: "4px" }}>
-                <div style={{ fontSize: "17px", fontWeight: 800, letterSpacing: "-0.02em", color: "var(--text)" }}>
-                  {bp.title}
-                </div>
-                <div className="mono" style={{ fontSize: "12px", color: "var(--volt-glow)" }}>
-                  {bp.pair} · {bp.taxLabel}
-                </div>
-              </div>
+          <p style={{ fontSize: "14px", color: "var(--text-secondary)", lineHeight: 1.6 }}>
+            Every launch on SENT seeds permanent Uniswap V4 liquidity from block 1 and feeds the 50/30/20{" "}
+            <strong style={{ color: "var(--volt)" }}>$SENT</strong> burn flywheel automatically.
+          </p>
+        </div>
 
-              <p style={{ fontSize: "13px", color: "var(--text-dim)", lineHeight: 1.55 }}>
-                {bp.description}
-              </p>
-            </div>
-
-            <div style={{ display: "grid", gap: "10px", paddingTop: "10px", borderTop: "1px solid rgba(255, 255, 255, 0.06)" }}>
-              {/* 3-segment Vault Allocation Bar */}
-              <div style={{ display: "flex", height: "5px", borderRadius: "999px", overflow: "hidden", gap: "2px" }}>
-                {bp.creatorPct > 0 && <div style={{ width: `${bp.creatorPct}%`, background: "#64748b" }} />}
-                {bp.burnPct > 0 && <div style={{ width: `${bp.burnPct}%`, background: "#f59e0b" }} />}
-                {bp.holderPct > 0 && <div style={{ width: `${bp.holderPct}%`, background: "var(--volt)" }} />}
-              </div>
-
-              <div className="mono" style={{ fontSize: "11px", color: "var(--text-secondary)", display: "flex", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
-                <span>
-                  {bp.rewardLabel ? `${bp.rewardLabel} / ` : ""}
-                  {bp.burnPct}% Burn / {bp.creatorPct}% Creator
-                </span>
-                {bp.extraTag && <span style={{ color: "var(--up)" }}>{bp.extraTag}</span>}
-              </div>
-
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", fontWeight: 700, color: "var(--volt)" }}>
-                <span>0 HYPE Launch Fee</span>
-                <span>Use Blueprint →</span>
-              </div>
-            </div>
+        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+          <Link href="/flywheel" className="btn-ghost" style={{ padding: "11px 18px", fontSize: "13px" }}>
+            View $SENT Flywheel
           </Link>
-        ))}
+          <Link href="/create" className="btn-volt" style={{ padding: "11px 22px", fontSize: "13px" }}>
+            Launch Token — Free →
+          </Link>
+        </div>
       </div>
-    </div>
-  );
-}
 
-function BlueprintStat({
-  label,
-  value,
-  accent = false,
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly accent?: boolean;
-}): JSX.Element {
-  return (
-    <div
-      style={{
-        background: "rgba(5, 6, 7, 0.56)",
-        border: "1px solid rgba(255, 255, 255, 0.07)",
-        borderRadius: "11px",
-        padding: "11px 13px",
-        display: "grid",
-        gap: "3px",
-      }}
-    >
-      <span className="mono" style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
-        {label}
-      </span>
-      <span className="mono" style={{ fontSize: "13px", fontWeight: 700, color: accent ? "var(--volt)" : "var(--text)" }}>
-        {value}
-      </span>
+      {/* 3 Clean Clickable Starter Templates */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+          gap: "18px",
+        }}
+      >
+        {STARTER_TEMPLATES.map((tpl, idx) => {
+          const delayClass =
+            idx === 0 ? "anim-delay-1" : idx === 1 ? "anim-delay-2" : "anim-delay-3";
+          const pillClass =
+            tpl.pillVariant === "stock"
+              ? "pill-stock"
+              : tpl.pillVariant === "volt"
+                ? "pill-volt"
+                : "pill";
+
+          return (
+            <Link
+              key={tpl.id}
+              href={tpl.href}
+              className={`glass-card-interactive anim-up ${delayClass}`}
+              style={{
+                padding: "24px",
+                display: "grid",
+                gap: "16px",
+                alignContent: "space-between",
+                color: "var(--text)",
+                textDecoration: "none",
+              }}
+            >
+              <div style={{ display: "grid", gap: "12px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                  <span className="mono" style={{ fontSize: "10px", fontWeight: 700, letterSpacing: "0.08em", color: "var(--text-dim)" }}>
+                    STARTER TEMPLATE
+                  </span>
+                  <span className={pillClass} style={{ fontSize: "10px", padding: "3px 9px" }}>
+                    {tpl.pill}
+                  </span>
+                </div>
+
+                <div style={{ fontSize: "18px", fontWeight: 800, letterSpacing: "-0.02em", color: "var(--text)" }}>
+                  {tpl.title}
+                </div>
+
+                <p style={{ fontSize: "13px", color: "var(--text-secondary)", lineHeight: 1.6 }}>
+                  {tpl.subtitle}
+                </p>
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gap: "10px",
+                  paddingTop: "14px",
+                  borderTop: "1px solid rgba(255, 255, 255, 0.06)",
+                }}
+              >
+                <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
+                  {tpl.specs}
+                </span>
+                <span style={{ fontSize: "13px", fontWeight: 700, color: "var(--volt)" }}>
+                  Use Template →
+                </span>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
     </div>
   );
 }
