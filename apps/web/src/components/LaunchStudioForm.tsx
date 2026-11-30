@@ -1,17 +1,27 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, JSX, KeyboardEvent } from "react";
-import { parseUnits, stringToHex } from "viem";
+import { createPublicClient, erc20Abi, formatUnits, http, parseUnits, stringToHex } from "viem";
 import {
   CURATED_QUOTES_99901,
+  ELYSIUM_MAINNET_RPC,
+  ELYSIUM_TESTNET_CHAIN_ID,
+  ELYSIUM_TESTNET_RPC,
   NATIVE_HYPE_ADDRESS,
   STOCK_REWARDS_99901,
   type CuratedQuoteAsset,
 } from "@sent/config";
+import { estimateDevBuyOnV4 } from "@sent/economics";
 import { buildApproveIntent, buildLaunchIntent, type TransactionIntent } from "@sent/sdk";
-import { fallbackAppConfig, type AppConfig } from "../lib/api.ts";
+import {
+  fallbackAppConfig,
+  formatUsdCompact,
+  resolveUsdPrice,
+  type AppConfig,
+  type PriceSnapshot,
+} from "../lib/api.ts";
 import { truncateHash } from "../lib/format.ts";
 import { encodeTokenMetadata } from "../lib/metadata.ts";
 import { useWallet } from "../lib/wallet.ts";
@@ -19,12 +29,22 @@ import { ReviewCalldataModal } from "./ReviewCalldataModal.tsx";
 
 interface Props {
   readonly config?: AppConfig;
+  readonly prices?: PriceSnapshot;
   readonly initialPreset?: string;
   readonly initialReward?: string;
 }
 
 const EXPLORER_TX_BASE = "https://elysium.kinetiq.xyz/explorer/tx";
 const UTF8_ENCODER = new TextEncoder();
+const HYPE_GAS_RESERVE_WEI = parseUnits("0.02", 18);
+const MAX_CREATOR_WALLETS = 5;
+const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+
+interface CreatorWalletRow {
+  readonly id: number;
+  readonly address: string;
+  readonly sharePct: string;
+}
 
 function utf8ByteLength(value: string): number {
   return UTF8_ENCODER.encode(value).length;
@@ -221,8 +241,124 @@ function tickerInitials(symbol: string): string {
 }
 
 function devBuyChipsForQuote(asset: CuratedQuoteAsset): readonly string[] {
-  if (asset.kind === "stable") return ["0", "10", "50", "100"];
-  return ["0", "0.1", "0.5", "1"];
+  if (asset.native) return ["0", "0.25", "1", "5"];
+  if (asset.kind === "stable") return ["0", "25", "100", "500"];
+  if (asset.kind === "crypto") return ["0", "10", "50", "200"];
+  return ["0", "0.05", "0.25", "1"];
+}
+
+function formatTokensCompact(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return "0";
+  if (tokens >= 1_000_000_000) return `${(tokens / 1_000_000_000).toFixed(2)}B`;
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`;
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(2)}K`;
+  return tokens.toFixed(2);
+}
+
+function formatQuoteCompactNum(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(2)}K`;
+  if (value >= 100) return value.toFixed(0);
+  if (value >= 1) return value.toFixed(1);
+  if (value >= 0.01) return value.toFixed(3);
+  return value.toExponential(2);
+}
+
+function formatTinyPrice(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value >= 1) return value.toFixed(4);
+  if (value >= 0.001) return value.toFixed(5);
+  if (value >= 0.00001) return value.toFixed(7);
+  return value.toExponential(2);
+}
+
+function formatBalanceDisplay(wei: bigint, decimals: number): string {
+  const full = formatUnits(wei, decimals);
+  const [whole = "0", frac = ""] = full.split(".");
+  const maxFrac = whole.length >= 4 ? 2 : 4;
+  const trimmedFrac = frac.slice(0, Math.min(maxFrac, decimals)).padEnd(Math.min(maxFrac, decimals), "0");
+  const groupedWhole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return trimmedFrac.length > 0 ? `${groupedWhole}.${trimmedFrac}` : groupedWhole;
+}
+
+function formatInputFromWeiFloor(wei: bigint, decimals: number): string {
+  if (wei <= 0n) return "0";
+  const full = formatUnits(wei, decimals);
+  const [whole = "0", frac = ""] = full.split(".");
+  const keep = Math.min(4, decimals);
+  const sliced = frac.slice(0, keep).replace(/0+$/, "");
+  if (sliced.length === 0) return whole;
+  return `${whole}.${sliced}`;
+}
+
+function splitEvenlyShares(totalPct: number, count: number): string[] {
+  if (count <= 0) return [];
+  const totalBps = Math.max(0, Math.round(totalPct * 100));
+  const base = Math.floor(totalBps / count);
+  const rem = totalBps % count;
+  return Array.from({ length: count }, (_, idx) => {
+    const bps = base + (idx < rem ? 1 : 0);
+    if (bps % 100 === 0) return String(bps / 100);
+    return (bps / 100).toFixed(2).replace(/0$/, "");
+  });
+}
+
+function parseCreatorShareBps(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num <= 0 || num > 100) return null;
+  const bps = Math.round(num * 100);
+  return bps > 0 && bps <= 10_000 ? bps : null;
+}
+
+function validateCreatorWallets(
+  rows: readonly CreatorWalletRow[],
+  targetCreatorPct: number,
+):
+  | { readonly ok: true; readonly recipients: readonly `0x${string}`[]; readonly sharesBps: readonly number[] }
+  | { readonly ok: false; readonly error: string; readonly sumBps: number } {
+  const targetBps = Math.round(targetCreatorPct * 100);
+  if (rows.length === 0 || rows.length > MAX_CREATOR_WALLETS) {
+    return { ok: false, error: `Configure between 1 and ${MAX_CREATOR_WALLETS} creator wallets.`, sumBps: 0 };
+  }
+  const seen = new Set<string>();
+  const recipients: `0x${string}`[] = [];
+  const sharesBps: number[] = [];
+  let sumBps = 0;
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    const addr = row.address.trim();
+    if (!EVM_ADDRESS_RE.test(addr)) {
+      return { ok: false, error: `Creator wallet #${i + 1} must be a valid 0x address.`, sumBps };
+    }
+    const lower = addr.toLowerCase();
+    if (lower === NATIVE_HYPE_ADDRESS) {
+      return { ok: false, error: `Creator wallet #${i + 1} cannot be the zero address.`, sumBps };
+    }
+    if (seen.has(lower)) {
+      return { ok: false, error: `Duplicate creator wallet address at #${i + 1}.`, sumBps };
+    }
+    const bps = parseCreatorShareBps(row.sharePct);
+    if (bps === null) {
+      return { ok: false, error: `Creator wallet #${i + 1} share must be greater than 0% (up to 2 decimals).`, sumBps };
+    }
+    seen.add(lower);
+    recipients.push(addr as `0x${string}`);
+    sharesBps.push(bps);
+    sumBps += bps;
+  }
+
+  if (sumBps !== targetBps) {
+    return {
+      ok: false,
+      error: `Creator wallet shares sum to ${(sumBps / 100).toFixed(sumBps % 100 === 0 ? 0 : 2)}% — must equal ${targetCreatorPct}%.`,
+      sumBps,
+    };
+  }
+  return { ok: true, recipients, sharesBps };
 }
 
 function normalizeSocialUrl(raw: string, kind: "x" | "website" | "telegram"): string {
@@ -300,11 +436,12 @@ async function compressTokenPhoto(file: File): Promise<string> {
   }
 }
 
-export function LaunchStudioForm({ config, initialPreset, initialReward }: Props): JSX.Element {
+export function LaunchStudioForm({ config, prices, initialPreset, initialReward }: Props): JSX.Element {
   const appConfig = config ?? fallbackAppConfig();
   const wallet = useWallet();
   const boot = useMemo(() => resolveBootConfig(initialPreset, initialReward), [initialPreset, initialReward]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const nextWalletRowIdRef = useRef<number>(2);
 
   // Step 1: Token Details
   const [name, setName] = useState("");
@@ -337,8 +474,14 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
   const [showAdvanced, setShowAdvanced] = useState<boolean>(boot.openAdvanced);
   const [saltText, setSaltText] = useState("SENT");
 
+  // Multi-wallet creator fee split (up to 5 recipients; collapsed solo mode by default)
+  const [showMultiCreator, setShowMultiCreator] = useState(false);
+  const [creatorWallets, setCreatorWallets] = useState<readonly CreatorWalletRow[]>([]);
+
   // Step 3: Optional Initial Buy & Launch
   const [devBuy, setDevBuy] = useState("0");
+  const [walletBalance, setWalletBalance] = useState<bigint | null>(null);
+  const [balanceLoading, setBalanceLoading] = useState(false);
   const [intent, setIntent] = useState<TransactionIntent | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [launchSuccessHash, setLaunchSuccessHash] = useState<`0x${string}` | null>(null);
@@ -363,6 +506,137 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
   const minEarlyBuyPct = Math.max(10, Math.ceil(taxPct + 1));
   const effectiveAntiSniperStartPct = Math.max(antiSniperStartPct, minEarlyBuyPct);
   const saltBytes = utf8ByteLength(saltText);
+
+  // Live on-chain wallet balance for the selected quote asset on Elysium
+  useEffect(() => {
+    const addr = wallet.address;
+    if (!addr) {
+      setWalletBalance(null);
+      setBalanceLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setBalanceLoading(true);
+    const rpcUrl = appConfig.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
+    const client = createPublicClient({ transport: http(rpcUrl) });
+
+    const fetchBalance = selectedQuote.native
+      ? client.getBalance({ address: addr })
+      : client.readContract({
+          address: selectedQuote.address,
+          abi: erc20Abi,
+          functionName: "balanceOf",
+          args: [addr],
+        });
+
+    void fetchBalance
+      .then((bal) => {
+        if (!cancelled) setWalletBalance(bal);
+      })
+      .catch(() => {
+        if (!cancelled) setWalletBalance(null);
+      })
+      .finally(() => {
+        if (!cancelled) setBalanceLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [wallet.address, selectedQuote.address, selectedQuote.native, appConfig.chainId, launchSuccessHash]);
+
+  // Keep single-row creator wallet share synced with the Creator slider & auto-fill connected wallet
+  useEffect(() => {
+    setCreatorWallets((prev) => {
+      if (prev.length === 1) {
+        const first = prev[0]!;
+        const nextShare = String(creatorPct);
+        const nextAddr = first.address.trim() === "" && wallet.address ? wallet.address : first.address;
+        if (first.sharePct !== nextShare || first.address !== nextAddr) {
+          return [{ ...first, address: nextAddr, sharePct: nextShare }];
+        }
+      } else if (prev.length > 1 && wallet.address && prev[0]!.address.trim() === "") {
+        return [{ ...prev[0]!, address: wallet.address }, ...prev.slice(1)];
+      }
+      return prev;
+    });
+  }, [creatorPct, wallet.address]);
+
+  const useCustomCreatorSplit =
+    creatorWallets.length > 1 ||
+    (showMultiCreator && creatorWallets.length > 0) ||
+    (creatorWallets.length === 1 &&
+      creatorWallets[0]!.address.trim().length > 0 &&
+      creatorWallets[0]!.address.trim().toLowerCase() !== (wallet.address?.toLowerCase() ?? ""));
+
+  const activeCreatorWalletCount = creatorWallets.length > 0 ? creatorWallets.length : 1;
+
+  const creatorWalletsValidation = useMemo(() => {
+    if (!useCustomCreatorSplit || !needsVault || creatorPct <= 0) return null;
+    return validateCreatorWallets(creatorWallets, creatorPct);
+  }, [useCustomCreatorSplit, needsVault, creatorPct, creatorWallets]);
+
+  const creatorWalletsSumBps = useMemo(
+    () =>
+      creatorWallets.reduce((acc, row) => {
+        const bps = parseCreatorShareBps(row.sharePct);
+        return acc + (bps ?? 0);
+      }, 0),
+    [creatorWallets],
+  );
+
+  const handleToggleMultiCreator = () => {
+    setShowMultiCreator((prev) => {
+      const next = !prev;
+      if (next && creatorWallets.length === 0) {
+        setCreatorWallets([{ id: 1, address: wallet.address ?? "", sharePct: String(creatorPct) }]);
+      }
+      return next;
+    });
+  };
+
+  const handleAddCreatorWallet = () => {
+    setCreatorWallets((prev) => {
+      if (prev.length >= MAX_CREATOR_WALLETS) return prev;
+      const base = prev.length === 0 ? [{ id: 1, address: wallet.address ?? "", sharePct: String(creatorPct) }] : prev;
+      const nextId = nextWalletRowIdRef.current++;
+      if (base.length === 1) {
+        const shares = splitEvenlyShares(creatorPct, 2);
+        return [
+          { ...base[0]!, sharePct: shares[0] ?? String(creatorPct) },
+          { id: nextId, address: "", sharePct: shares[1] ?? "0" },
+        ];
+      }
+      return [...base, { id: nextId, address: "", sharePct: "" }];
+    });
+  };
+
+  const handleRemoveCreatorWallet = (id: number) => {
+    setCreatorWallets((prev) => {
+      const filtered = prev.filter((r) => r.id !== id);
+      if (filtered.length === 1) {
+        return [{ ...filtered[0]!, sharePct: String(creatorPct) }];
+      }
+      return filtered;
+    });
+  };
+
+  const handleUpdateCreatorWallet = (id: number, patch: Partial<Pick<CreatorWalletRow, "address" | "sharePct">>) => {
+    setCreatorWallets((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+  };
+
+  const handleSplitCreatorEvenly = () => {
+    setCreatorWallets((prev) => {
+      if (prev.length === 0) return prev;
+      const shares = splitEvenlyShares(creatorPct, prev.length);
+      return prev.map((row, idx) => ({ ...row, sharePct: shares[idx] ?? "0" }));
+    });
+  };
+
+  const handleResetCreatorWallets = () => {
+    setCreatorWallets([]);
+    setShowMultiCreator(false);
+  };
 
   // Resolved image (uploaded file takes precedence over optional pasted URL)
   const resolvedImage = useMemo(() => {
@@ -518,9 +792,27 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
       );
       return;
     }
-    if (!wallet.address && needsVault && creatorPct > 0) {
-      setFormError("Connect your wallet so your address can receive Creator fees.");
-      return;
+
+    let resolvedCreatorRecipients: readonly `0x${string}`[] = [];
+    let resolvedCreatorSharesBps: readonly number[] = [];
+
+    if (needsVault && creatorPct > 0) {
+      if (useCustomCreatorSplit) {
+        const check = validateCreatorWallets(creatorWallets, creatorPct);
+        if (!check.ok) {
+          setFormError(check.error);
+          return;
+        }
+        resolvedCreatorRecipients = check.recipients;
+        resolvedCreatorSharesBps = check.sharesBps;
+      } else {
+        if (!wallet.address) {
+          setFormError("Connect your wallet so your address can receive Creator fees.");
+          return;
+        }
+        resolvedCreatorRecipients = [wallet.address];
+        resolvedCreatorSharesBps = [creatorPct * 100];
+      }
     }
 
     const parsedBuy = parseDevBuyAmount(devBuy, selectedQuote.decimals, selectedQuote.symbol);
@@ -557,8 +849,8 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
       creatorFeePips: Math.round(taxPct * 10_000),
       earlyBuyFeeStartPips: antiSniperMin > 0 ? Math.round(effectiveAntiSniperStartPct * 10_000) : 0,
       earlyBuyFeeWindow: antiSniperMin * 60,
-      creatorRecipients: needsVault && creatorPct > 0 && wallet.address ? [wallet.address] : [],
-      creatorSharesBps: needsVault && creatorPct > 0 ? [creatorPct * 100] : [],
+      creatorRecipients: resolvedCreatorRecipients,
+      creatorSharesBps: resolvedCreatorSharesBps,
       buybackBurnBps: needsVault ? burnPct * 100 : 0,
       holderBps: needsVault ? holderPct * 100 : 0,
       rewardToken: needsVault && holderPct > 0 ? selectedReward.address : selectedQuote.address,
@@ -569,7 +861,7 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
     setIntent(built);
   };
 
-  // Preview derived values
+  // Preview & Live Dev Buy Calculator derived values
   const previewSymbol = (symbol.trim() || "TOKEN").toUpperCase().slice(0, 12);
   const previewName = name.trim() || "Your Token Name";
   const previewInitials = tickerInitials(previewSymbol);
@@ -579,15 +871,72 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
   );
   const devBuyWei = parsedDevBuy.ok ? parsedDevBuy.value : 0n;
   const hasDevBuy = devBuyWei > 0n;
+  const devBuyNum = useMemo(() => {
+    if (!parsedDevBuy.ok || parsedDevBuy.value === 0n) return 0;
+    const num = Number(formatUnits(parsedDevBuy.value, selectedQuote.decimals));
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  }, [parsedDevBuy, selectedQuote.decimals]);
+
+  const devBuyEstimate = useMemo(
+    () =>
+      estimateDevBuyOnV4({
+        quoteIs0StartTick: selectedQuote.quoteIs0StartTick,
+        curveSpan: selectedQuote.curveSpan,
+        graduationTicks: selectedQuote.graduationTicks,
+        quoteDecimals: selectedQuote.decimals,
+        devBuyQuote: devBuyNum,
+        protocolFeePips: appConfig.protocol.protocolFeePips,
+      }),
+    [
+      selectedQuote.quoteIs0StartTick,
+      selectedQuote.curveSpan,
+      selectedQuote.graduationTicks,
+      selectedQuote.decimals,
+      devBuyNum,
+      appConfig.protocol.protocolFeePips,
+    ],
+  );
+
+  const quoteUsdPrice = useMemo(
+    () => resolveUsdPrice(prices, selectedQuote.address, selectedQuote.symbol),
+    [prices, selectedQuote.address, selectedQuote.symbol],
+  );
+
+  const openingMcapUsdStr = formatUsdCompact(
+    quoteUsdPrice !== null ? devBuyEstimate.openingMcapQuote * quoteUsdPrice : null,
+  );
+  const postBuyMcapUsdStr = formatUsdCompact(
+    quoteUsdPrice !== null ? devBuyEstimate.postBuyMcapQuote * quoteUsdPrice : null,
+  );
+  const gradMcapUsdStr = formatUsdCompact(
+    quoteUsdPrice !== null ? devBuyEstimate.graduationMcapQuote * quoteUsdPrice : null,
+  );
+  const devBuyUsdStr = formatUsdCompact(quoteUsdPrice !== null && devBuyNum > 0 ? devBuyNum * quoteUsdPrice : null);
+  const openingPriceUsdStr =
+    quoteUsdPrice !== null ? `$${formatTinyPrice(devBuyEstimate.openingPriceQuote * quoteUsdPrice)}` : null;
+
+  const spendableBalanceWei = useMemo(() => {
+    if (walletBalance === null) return 0n;
+    if (selectedQuote.native) {
+      return walletBalance > HYPE_GAS_RESERVE_WEI ? walletBalance - HYPE_GAS_RESERVE_WEI : 0n;
+    }
+    return walletBalance;
+  }, [walletBalance, selectedQuote.native]);
+
+  const applyBalancePercent = (pct: 25 | 50 | 75 | 100) => {
+    const targetWei = pct === 100 ? spendableBalanceWei : (spendableBalanceWei * BigInt(pct)) / 100n;
+    setDevBuy(targetWei > 0n ? formatInputFromWeiFloor(targetWei, selectedQuote.decimals) : "0");
+  };
+
   const needsErc20Approve = !selectedQuote.native && hasDevBuy && Boolean(appConfig.contracts.factory);
   const devBuyChips = devBuyChipsForQuote(selectedQuote);
   const invalidSplit = needsVault && splitSum !== 100;
-
-  // Horizontal Vault Split Bar percentages
-  const barTotal = splitSum > 0 ? splitSum : 100;
-  const creatorBarW = needsVault ? (creatorPct / barTotal) * 100 : 0;
-  const burnBarW = needsVault ? (burnPct / barTotal) * 100 : 0;
-  const holderBarW = needsVault ? (holderPct / barTotal) * 100 : 0;
+  const protocolFeePctLabel = (appConfig.protocol.protocolFeePips / 10_000).toFixed(2);
+  const lpSupplyPct = Math.max(0, 100 - devBuyEstimate.supplyPct);
+  const supplyPctFormatted =
+    devBuyEstimate.supplyPct > 0 && devBuyEstimate.supplyPct < 0.1
+      ? devBuyEstimate.supplyPct.toFixed(2)
+      : devBuyEstimate.supplyPct.toFixed(1);
 
   return (
     <div className="grid-studio">
@@ -607,6 +956,27 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
           grid-template-columns: repeat(4, minmax(0, 1fr));
           gap: 6px;
         }
+        .ls-donut-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 10px;
+        }
+        .ls-donut-ring {
+          transition: stroke-dashoffset 320ms ease, stroke-dasharray 320ms ease, stroke 240ms ease, opacity 240ms ease;
+        }
+        .ls-donut-error {
+          animation: ls-ring-pulse 1.5s ease-in-out infinite;
+        }
+        @keyframes ls-ring-pulse {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.42; }
+        }
+        .ls-creator-row {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) 86px 28px;
+          gap: 6px;
+          align-items: center;
+        }
         .ls-preview-aside {
           position: sticky;
           top: 88px;
@@ -623,6 +993,11 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
         }
         @media (max-width: 560px) {
           .ls-reward-grid {
+            grid-template-columns: 1fr;
+          }
+        }
+        @media (max-width: 390px) {
+          .ls-donut-grid {
             grid-template-columns: 1fr;
           }
         }
@@ -716,7 +1091,7 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
                       ? photoFileName ?? "Token photo ready"
                       : isDragging
                         ? "Drop your image here"
-                        : "Upload token photo"}
+                        : "Token photo"}
                 </div>
                 <div style={{ fontSize: "12px", color: "var(--text-dim)", lineHeight: 1.4 }}>
                   {photoDataUri ? (
@@ -1192,6 +1567,206 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
                       setCreatorPct(v);
                     }}
                   />
+
+                  {/* Multi-Wallet Creator Split (Up to 5 Recipients — On-Chain SentFactory) */}
+                  {creatorPct > 0 && (
+                    <div
+                      style={{
+                        display: "grid",
+                        gap: "9px",
+                        padding: showMultiCreator ? "11px 12px" : "2px 0 4px",
+                        borderRadius: "10px",
+                        background: showMultiCreator ? "rgba(52, 211, 153, 0.04)" : "transparent",
+                        border: showMultiCreator ? "1px solid rgba(52, 211, 153, 0.22)" : "none",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={handleToggleMultiCreator}
+                        aria-expanded={showMultiCreator}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: "8px",
+                          width: "100%",
+                          fontSize: "11.5px",
+                          fontWeight: 600,
+                          color: useCustomCreatorSplit ? "#34d399" : "var(--text-dim)",
+                        }}
+                      >
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                          <span>Split Creator Fee across multiple wallets</span>
+                          <span
+                            className="mono"
+                            style={{
+                              padding: "1px 6px",
+                              borderRadius: "999px",
+                              fontSize: "10.5px",
+                              background:
+                                activeCreatorWalletCount > 1
+                                  ? "rgba(52, 211, 153, 0.16)"
+                                  : "rgba(255, 255, 255, 0.06)",
+                              color: activeCreatorWalletCount > 1 ? "#34d399" : "var(--text-dim)",
+                            }}
+                          >
+                            {activeCreatorWalletCount}/{MAX_CREATOR_WALLETS}
+                          </span>
+                        </span>
+                        <span>{showMultiCreator ? "▴" : "▾"}</span>
+                      </button>
+
+                      {showMultiCreator && (
+                        <div style={{ display: "grid", gap: "8px" }}>
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: "8px",
+                              flexWrap: "wrap",
+                              fontSize: "11px",
+                            }}
+                          >
+                            <span style={{ color: "var(--text-dim)" }}>
+                              Recipients share your{" "}
+                              <strong className="mono" style={{ color: "#34d399" }}>
+                                {creatorPct}%
+                              </strong>{" "}
+                              creator allocation on-chain
+                            </span>
+                            <span
+                              className="mono num"
+                              style={{
+                                fontWeight: 700,
+                                color:
+                                  creatorWalletsSumBps === Math.round(creatorPct * 100) ? "#34d399" : "var(--down)",
+                              }}
+                            >
+                              {(creatorWalletsSumBps / 100).toFixed(creatorWalletsSumBps % 100 === 0 ? 0 : 2)}% /{" "}
+                              {creatorPct}%
+                            </span>
+                          </div>
+
+                          <div style={{ display: "grid", gap: "6px" }}>
+                            {creatorWallets.map((row, idx) => (
+                              <div key={row.id} className="ls-creator-row">
+                                <input
+                                  value={row.address}
+                                  onChange={(e) => handleUpdateCreatorWallet(row.id, { address: e.target.value })}
+                                  placeholder={idx === 0 ? wallet.address ?? "0x... primary wallet" : `0x... wallet #${idx + 1}`}
+                                  aria-label={`Creator wallet ${idx + 1} address`}
+                                  className="input-luxury mono"
+                                  style={{ padding: "7px 10px", fontSize: "11.5px" }}
+                                />
+                                <div style={{ position: "relative" }}>
+                                  <input
+                                    value={row.sharePct}
+                                    onChange={(e) => handleUpdateCreatorWallet(row.id, { sharePct: e.target.value })}
+                                    placeholder="0"
+                                    inputMode="decimal"
+                                    aria-label={`Creator wallet ${idx + 1} share percentage`}
+                                    className="input-luxury mono num"
+                                    style={{ padding: "7px 22px 7px 9px", fontSize: "11.5px", width: "100%" }}
+                                  />
+                                  <span
+                                    className="mono"
+                                    style={{
+                                      position: "absolute",
+                                      right: "8px",
+                                      top: "50%",
+                                      transform: "translateY(-50%)",
+                                      fontSize: "11px",
+                                      color: "var(--text-dim)",
+                                      pointerEvents: "none",
+                                    }}
+                                  >
+                                    %
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveCreatorWallet(row.id)}
+                                  disabled={creatorWallets.length <= 1}
+                                  aria-label={`Remove wallet ${idx + 1}`}
+                                  style={{
+                                    width: "28px",
+                                    height: "28px",
+                                    borderRadius: "8px",
+                                    border: "1px solid var(--border)",
+                                    color: creatorWallets.length <= 1 ? "rgba(255,255,255,0.2)" : "var(--text-dim)",
+                                    cursor: creatorWallets.length <= 1 ? "not-allowed" : "pointer",
+                                    fontSize: "14px",
+                                    display: "grid",
+                                    placeItems: "center",
+                                  }}
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                            <div style={{ display: "inline-flex", gap: "6px", flexWrap: "wrap" }}>
+                              {creatorWallets.length < MAX_CREATOR_WALLETS && (
+                                <button
+                                  type="button"
+                                  onClick={handleAddCreatorWallet}
+                                  className="btn-subtle"
+                                  style={{
+                                    padding: "4px 9px",
+                                    fontSize: "11px",
+                                    borderColor: "rgba(52, 211, 153, 0.35)",
+                                    color: "#34d399",
+                                  }}
+                                >
+                                  + Add Wallet
+                                </button>
+                              )}
+                              {creatorWallets.length >= 2 && (
+                                <button
+                                  type="button"
+                                  onClick={handleSplitCreatorEvenly}
+                                  className="btn-subtle"
+                                  style={{
+                                    padding: "4px 9px",
+                                    fontSize: "11px",
+                                    borderColor: "var(--volt-border)",
+                                    color: "var(--volt)",
+                                  }}
+                                >
+                                  Split Evenly
+                                </button>
+                              )}
+                            </div>
+
+                            {useCustomCreatorSplit && (
+                              <button
+                                type="button"
+                                onClick={handleResetCreatorWallets}
+                                style={{
+                                  fontSize: "11px",
+                                  color: "var(--text-dim)",
+                                  textDecoration: "underline",
+                                  textUnderlineOffset: "3px",
+                                }}
+                              >
+                                Use solo wallet
+                              </button>
+                            )}
+                          </div>
+
+                          {creatorWalletsValidation && !creatorWalletsValidation.ok && (
+                            <div style={{ fontSize: "11.5px", color: "var(--down)" }}>
+                              {creatorWalletsValidation.error}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <SplitSliderRow
                     label="Buyback & Burn (0xdead)"
                     color="#fbbf24"
@@ -1324,7 +1899,21 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
 
           <div style={{ display: "grid", gap: "10px" }}>
             <label style={labelStyle}>
-              <span>Initial Dev Buy ({selectedQuote.symbol}, optional)</span>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <span>Initial Dev Buy ({selectedQuote.symbol}, optional)</span>
+                {wallet.address && (
+                  <span className="mono num" style={{ fontSize: "11.5px", color: "var(--text-dim)" }}>
+                    Balance:{" "}
+                    <strong style={{ color: "var(--text-secondary)", fontWeight: 700 }}>
+                      {balanceLoading
+                        ? "…"
+                        : walletBalance !== null
+                          ? `${formatBalanceDisplay(walletBalance, selectedQuote.decimals)} ${selectedQuote.symbol}`
+                          : `— ${selectedQuote.symbol}`}
+                    </strong>
+                  </span>
+                )}
+              </div>
               <input
                 value={devBuy}
                 onChange={(e) => setDevBuy(e.target.value)}
@@ -1334,27 +1923,149 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
               />
             </label>
 
-            <div className="ls-devbuy-grid">
-              {devBuyChips.map((chip) => {
-                const active = devBuy.trim() === chip;
-                return (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => setDevBuy(chip)}
-                    className={active ? "pill-volt mono" : "btn-subtle mono"}
+            {wallet.address ? (
+              <div style={{ display: "grid", gap: "5px" }}>
+                <div className="ls-devbuy-grid">
+                  {([25, 50, 75, 100] as const).map((pct) => {
+                    const label = pct === 100 ? "MAX" : `${pct}%`;
+                    const targetWei = pct === 100 ? spendableBalanceWei : (spendableBalanceWei * BigInt(pct)) / 100n;
+                    const expectedStr = targetWei > 0n ? formatInputFromWeiFloor(targetWei, selectedQuote.decimals) : "0";
+                    const active = walletBalance !== null && spendableBalanceWei > 0n && devBuy.trim() === expectedStr;
+                    return (
+                      <button
+                        key={pct}
+                        type="button"
+                        disabled={walletBalance === null || balanceLoading}
+                        onClick={() => applyBalancePercent(pct)}
+                        className={active ? "pill-volt mono" : "btn-subtle mono"}
+                        style={{
+                          padding: "6px 6px",
+                          fontSize: "11.5px",
+                          justifyContent: "center",
+                          whiteSpace: "nowrap",
+                          opacity: walletBalance === null ? 0.55 : 1,
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {selectedQuote.native && (
+                  <span style={{ fontSize: "11px", color: "var(--text-dim)" }}>
+                    MAX reserves 0.02 HYPE for launch gas.
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="ls-devbuy-grid">
+                {devBuyChips.map((chip) => {
+                  const active = devBuy.trim() === chip;
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setDevBuy(chip)}
+                      className={active ? "pill-volt mono" : "btn-subtle mono"}
+                      style={{
+                        padding: "6px 6px",
+                        fontSize: "11.5px",
+                        justifyContent: "center",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {chip} {selectedQuote.symbol}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Live Dev Buy Readout Box */}
+            {devBuyNum > 0 && (
+              <div
+                style={{
+                  display: "grid",
+                  gap: "10px",
+                  padding: "13px 14px",
+                  borderRadius: "12px",
+                  background: "rgba(5, 6, 7, 0.72)",
+                  border: devBuyEstimate.devHoldWarning
+                    ? "1px solid rgba(251, 191, 36, 0.42)"
+                    : "1px solid var(--volt-border)",
+                }}
+              >
+                <div style={{ display: "grid", gap: "7px", fontSize: "12px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "10px" }}>
+                    <span style={{ color: "var(--text-dim)" }}>You Receive</span>
+                    <span className="mono num" style={{ fontWeight: 700, color: "var(--text)", fontSize: "13px" }}>
+                      ~{formatTokensCompact(devBuyEstimate.tokensOut)} ${previewSymbol}
+                    </span>
+                  </div>
+
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "10px" }}>
+                    <span style={{ color: "var(--text-dim)" }}>Share of Supply</span>
+                    <span
+                      className="mono num"
+                      style={{
+                        fontWeight: 800,
+                        color: devBuyEstimate.devHoldWarning ? "var(--warn)" : "var(--volt)",
+                      }}
+                    >
+                      {supplyPctFormatted}% of 1B
+                    </span>
+                  </div>
+
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "10px", flexWrap: "wrap" }}>
+                    <span style={{ color: "var(--text-dim)" }}>Est. Cost</span>
+                    <span className="mono num" style={{ color: "var(--text-secondary)", textAlign: "right" }}>
+                      {devBuyUsdStr ? <strong style={{ color: "var(--text)" }}>{devBuyUsdStr}</strong> : null}
+                      {devBuyUsdStr ? " (" : ""}
+                      {devBuy.trim()} {selectedQuote.symbol} · {protocolFeePctLabel}% protocol fee only, anti-sniper exempt
+                      {devBuyUsdStr ? ")" : ""}
+                    </span>
+                  </div>
+
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "10px", flexWrap: "wrap" }}>
+                    <span style={{ color: "var(--text-dim)" }}>Market Cap</span>
+                    <span className="mono num" style={{ color: "var(--text-secondary)", textAlign: "right" }}>
+                      {openingMcapUsdStr ?? `${formatQuoteCompactNum(devBuyEstimate.openingMcapQuote)} ${selectedQuote.symbol}`}{" "}
+                      Opening →{" "}
+                      <strong style={{ color: "var(--text)" }}>
+                        {postBuyMcapUsdStr ?? `${formatQuoteCompactNum(devBuyEstimate.postBuyMcapQuote)} ${selectedQuote.symbol}`}
+                      </strong>{" "}
+                      Post-Buy{" "}
+                      <span style={{ color: devBuyEstimate.priceImpactPct > 25 ? "var(--warn)" : "var(--up)" }}>
+                        (+{devBuyEstimate.priceImpactPct.toFixed(1)}% price impact)
+                      </span>
+                    </span>
+                  </div>
+                </div>
+
+                {devBuyEstimate.devHoldWarning && (
+                  <div
                     style={{
-                      padding: "6px 6px",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      padding: "8px 11px",
+                      borderRadius: "9px",
+                      background: "var(--warn-dim)",
+                      border: "1px solid rgba(251, 191, 36, 0.38)",
+                      color: "var(--warn)",
                       fontSize: "11.5px",
-                      justifyContent: "center",
-                      whiteSpace: "nowrap",
+                      fontWeight: 600,
+                      lineHeight: 1.4,
                     }}
                   >
-                    {chip} {selectedQuote.symbol}
-                  </button>
-                );
-              })}
-            </div>
+                    <span aria-hidden="true">⚠</span>
+                    <span>
+                      Dev holds {devBuyEstimate.supplyPct.toFixed(1)}% of total supply — visible to all traders on-chain.
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {formError && (
@@ -1582,169 +2293,318 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
             </span>
           </div>
 
-          {/* Simple Horizontal 3-Color Vault Split Bar */}
-          {needsVault ? (
+          {/* Dual Interactive Animated SVG Donuts */}
+          <div className="ls-donut-grid">
+            {/* Donut 1: Fee Allocation */}
             <div
               style={{
                 display: "grid",
-                gap: "9px",
-                ...(invalidSplit
-                  ? {
-                      padding: "10px 12px",
-                      borderRadius: "11px",
-                      background: "var(--down-dim)",
-                      border: "1px solid rgba(251, 113, 133, 0.4)",
-                    }
-                  : {}),
+                gap: "10px",
+                padding: "12px 10px",
+                borderRadius: "13px",
+                background: invalidSplit ? "var(--down-dim)" : "rgba(5, 6, 7, 0.58)",
+                border: invalidSplit ? "1px solid rgba(251, 113, 133, 0.45)" : "1px solid var(--border)",
+                alignContent: "start",
               }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11.5px", gap: "8px" }}>
-                <span style={{ color: invalidSplit ? "var(--down)" : "var(--text-dim)", fontWeight: 600 }}>
-                  Fee Split
-                </span>
-                <span
-                  className="mono"
-                  style={{
-                    fontWeight: 700,
-                    ...(invalidSplit
-                      ? {
-                          padding: "2px 8px",
-                          borderRadius: "999px",
-                          background: "rgba(251, 113, 133, 0.18)",
-                          border: "1px solid rgba(251, 113, 133, 0.45)",
-                          color: "var(--down)",
-                          fontSize: "11px",
-                        }
-                      : { color: "var(--up)" }),
-                  }}
-                >
-                  {invalidSplit ? `${splitSum}% · must equal 100%` : "100%"}
-                </span>
-              </div>
-
               <div
                 style={{
-                  height: "10px",
-                  borderRadius: "999px",
-                  background: invalidSplit ? "rgba(251, 113, 133, 0.16)" : "rgba(255, 255, 255, 0.08)",
-                  border: invalidSplit ? "1px solid rgba(251, 113, 133, 0.45)" : "none",
-                  overflow: "hidden",
                   display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "4px",
+                  fontSize: "10.5px",
+                  fontWeight: 700,
+                  letterSpacing: "0.06em",
+                  textTransform: "uppercase",
+                  color: invalidSplit ? "var(--down)" : "var(--text-dim)",
                 }}
               >
-                {invalidSplit ? (
-                  <div
-                    style={{
-                      width: `${Math.min(100, Math.max(0, splitSum))}%`,
-                      background: "var(--down)",
-                      transition: "width 240ms var(--ease-out)",
-                    }}
-                  />
-                ) : (
-                  <>
-                    {creatorBarW > 0 && (
-                      <div
-                        style={{
-                          width: `${creatorBarW}%`,
-                          background: "#34d399",
-                          transition: "width 240ms var(--ease-out)",
-                        }}
-                      />
-                    )}
-                    {burnBarW > 0 && (
-                      <div
-                        style={{
-                          width: `${burnBarW}%`,
-                          background: "#fbbf24",
-                          transition: "width 240ms var(--ease-out)",
-                        }}
-                      />
-                    )}
-                    {holderBarW > 0 && (
-                      <div
-                        style={{
-                          width: `${holderBarW}%`,
-                          background: "#c6f600",
-                          transition: "width 240ms var(--ease-out)",
-                        }}
-                      />
-                    )}
-                  </>
+                <span>Fee Split</span>
+                {invalidSplit && (
+                  <span className="mono" style={{ fontSize: "9.5px", color: "var(--down)" }}>
+                    ≠100%
+                  </span>
                 )}
               </div>
 
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-                  gap: "8px",
-                  fontSize: "11.5px",
-                }}
-              >
-                <div style={{ display: "grid", gap: "2px" }}>
+              <div style={{ display: "grid", placeItems: "center" }}>
+                <SvgDonut
+                  ariaLabel="Fee allocation donut chart"
+                  mode={invalidSplit ? "error" : !needsVault ? "neutral" : "segments"}
+                  segments={[
+                    { key: "creator", pct: creatorPct, color: "#34d399" },
+                    { key: "burn", pct: burnPct, color: "#fbbf24" },
+                    { key: "holder", pct: holderPct, color: "#c6f600" },
+                  ]}
+                  centerPrimary={
+                    invalidSplit ? `${splitSum}%` : !needsVault ? "FAIR" : taxPct > 0 ? `${taxPct}%` : "0%"
+                  }
+                  centerSecondary={
+                    invalidSplit ? "INVALID" : !needsVault ? "0% TAX" : taxPct > 0 ? "TAX" : "SNIPER"
+                  }
+                  centerColor={invalidSplit ? "#fb7185" : !needsVault ? "var(--text-secondary)" : "var(--text)"}
+                />
+              </div>
+
+              <div style={{ display: "grid", gap: "4px", fontSize: "11px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--text-dim)" }}>
                     <span
                       style={{
-                        width: "7px",
-                        height: "7px",
+                        width: "6px",
+                        height: "6px",
                         borderRadius: "999px",
-                        background: invalidSplit ? "var(--down)" : "#34d399",
+                        background: invalidSplit ? "#fb7185" : needsVault ? "#34d399" : "rgba(255,255,255,0.22)",
+                        flexShrink: 0,
                       }}
                     />
-                    Creator
+                    Creator{needsVault && creatorPct > 0 && activeCreatorWalletCount > 1 ? ` (${activeCreatorWalletCount}w)` : ""}
                   </span>
-                  <span className="mono num" style={{ fontWeight: 700, color: invalidSplit ? "var(--down)" : "#34d399" }}>
-                    {creatorPct}%
+                  <span
+                    className="mono num"
+                    style={{
+                      fontWeight: 700,
+                      color: invalidSplit ? "#fb7185" : needsVault ? "#34d399" : "var(--text-dim)",
+                    }}
+                  >
+                    {needsVault ? creatorPct : 0}%
                   </span>
                 </div>
-                <div style={{ display: "grid", gap: "2px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--text-dim)" }}>
                     <span
                       style={{
-                        width: "7px",
-                        height: "7px",
+                        width: "6px",
+                        height: "6px",
                         borderRadius: "999px",
-                        background: invalidSplit ? "var(--down)" : "#fbbf24",
+                        background: invalidSplit ? "#fb7185" : needsVault ? "#fbbf24" : "rgba(255,255,255,0.22)",
+                        flexShrink: 0,
                       }}
                     />
                     Burn
                   </span>
-                  <span className="mono num" style={{ fontWeight: 700, color: invalidSplit ? "var(--down)" : "#fbbf24" }}>
-                    {burnPct}%
+                  <span
+                    className="mono num"
+                    style={{
+                      fontWeight: 700,
+                      color: invalidSplit ? "#fb7185" : needsVault ? "#fbbf24" : "var(--text-dim)",
+                    }}
+                  >
+                    {needsVault ? burnPct : 0}%
                   </span>
                 </div>
-                <div style={{ display: "grid", gap: "2px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--text-dim)" }}>
                     <span
                       style={{
-                        width: "7px",
-                        height: "7px",
+                        width: "6px",
+                        height: "6px",
                         borderRadius: "999px",
-                        background: invalidSplit ? "var(--down)" : "#c6f600",
+                        background: invalidSplit ? "#fb7185" : needsVault ? "#c6f600" : "rgba(255,255,255,0.22)",
+                        flexShrink: 0,
                       }}
                     />
                     Dividends
                   </span>
-                  <span className="mono num" style={{ fontWeight: 700, color: invalidSplit ? "var(--down)" : "var(--volt)" }}>
-                    {holderPct}%
+                  <span
+                    className="mono num"
+                    style={{
+                      fontWeight: 700,
+                      color: invalidSplit ? "#fb7185" : needsVault ? "#c6f600" : "var(--text-dim)",
+                    }}
+                  >
+                    {needsVault ? holderPct : 0}%
                   </span>
                 </div>
               </div>
             </div>
-          ) : (
+
+            {/* Donut 2: Supply Split (1B Fixed Supply) */}
             <div
               style={{
-                padding: "10px 12px",
-                borderRadius: "10px",
-                background: "rgba(255, 255, 255, 0.03)",
-                border: "1px solid var(--border)",
-                fontSize: "12px",
-                color: "var(--text-dim)",
+                display: "grid",
+                gap: "10px",
+                padding: "12px 10px",
+                borderRadius: "13px",
+                background: "rgba(5, 6, 7, 0.58)",
+                border: devBuyEstimate.devHoldWarning
+                  ? "1px solid rgba(251, 191, 36, 0.4)"
+                  : "1px solid var(--border)",
+                alignContent: "start",
               }}
             >
-              Pure Fair Launch · 0% swap tax on a standard Uniswap V4 pool.
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "4px",
+                  fontSize: "10.5px",
+                  fontWeight: 700,
+                  letterSpacing: "0.06em",
+                  textTransform: "uppercase",
+                  color: "var(--text-dim)",
+                }}
+              >
+                <span>Supply · 1B</span>
+                {devBuyEstimate.devHoldWarning && (
+                  <span className="mono" style={{ fontSize: "9.5px", color: "#fbbf24" }}>
+                    &gt;10% DEV
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: "grid", placeItems: "center" }}>
+                <SvgDonut
+                  ariaLabel="Supply split donut chart"
+                  mode="segments"
+                  segments={[
+                    { key: "lp", pct: lpSupplyPct, color: "#c6f600" },
+                    {
+                      key: "dev",
+                      pct: devBuyEstimate.supplyPct,
+                      color: devBuyEstimate.devHoldWarning ? "#fbbf24" : "#60a5fa",
+                    },
+                  ]}
+                  centerPrimary={`${lpSupplyPct.toFixed(1)}%`}
+                  centerSecondary="IN V4 LP"
+                  centerColor="var(--text)"
+                />
+              </div>
+
+              <div style={{ display: "grid", gap: "4px", fontSize: "11px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--text-dim)" }}>
+                    <span
+                      style={{
+                        width: "6px",
+                        height: "6px",
+                        borderRadius: "999px",
+                        background: "#c6f600",
+                        flexShrink: 0,
+                      }}
+                    />
+                    V4 LP Locked
+                  </span>
+                  <span className="mono num" style={{ fontWeight: 700, color: "#c6f600" }}>
+                    {lpSupplyPct.toFixed(1)}%
+                  </span>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--text-dim)" }}>
+                    <span
+                      style={{
+                        width: "6px",
+                        height: "6px",
+                        borderRadius: "999px",
+                        background: devBuyEstimate.devHoldWarning ? "#fbbf24" : "#60a5fa",
+                        flexShrink: 0,
+                      }}
+                    />
+                    Dev Buy
+                  </span>
+                  <span
+                    className="mono num"
+                    style={{
+                      fontWeight: 700,
+                      color:
+                        devBuyEstimate.tokensOut > 0
+                          ? devBuyEstimate.devHoldWarning
+                            ? "#fbbf24"
+                            : "#60a5fa"
+                          : "var(--text-dim)",
+                    }}
+                  >
+                    {devBuyEstimate.tokensOut > 0
+                      ? `~${formatTokensCompact(devBuyEstimate.tokensOut)} · ${supplyPctFormatted}%`
+                      : "0%"}
+                  </span>
+                </div>
+              </div>
             </div>
-          )}
+          </div>
+
+          {/* Live Launch Economics Strip */}
+          <div
+            style={{
+              display: "grid",
+              gap: "7px",
+              padding: "12px 13px",
+              borderRadius: "12px",
+              background: "rgba(5, 6, 7, 0.58)",
+              border: "1px solid var(--border)",
+              fontSize: "11.5px",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px" }}>
+              <span style={{ color: "var(--text-dim)" }}>Opening MCAP</span>
+              <span className="mono num" style={{ fontWeight: 700, color: "var(--text)", textAlign: "right" }}>
+                {openingMcapUsdStr ? `${openingMcapUsdStr} ` : ""}
+                <span style={{ color: openingMcapUsdStr ? "var(--text-dim)" : "var(--text)", fontWeight: openingMcapUsdStr ? 500 : 700 }}>
+                  {openingMcapUsdStr
+                    ? `(${formatQuoteCompactNum(devBuyEstimate.openingMcapQuote)} ${selectedQuote.symbol})`
+                    : `${formatQuoteCompactNum(devBuyEstimate.openingMcapQuote)} ${selectedQuote.symbol}`}
+                </span>
+              </span>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px" }}>
+              <span style={{ color: "var(--text-dim)" }}>Graduation Target</span>
+              <span className="mono num" style={{ fontWeight: 700, color: "var(--text)", textAlign: "right" }}>
+                {gradMcapUsdStr ? `${gradMcapUsdStr} ` : ""}
+                <span style={{ color: gradMcapUsdStr ? "var(--text-dim)" : "var(--text)", fontWeight: gradMcapUsdStr ? 500 : 700 }}>
+                  {gradMcapUsdStr
+                    ? `(~${formatQuoteCompactNum(devBuyEstimate.graduationMcapQuote)} ${selectedQuote.symbol})`
+                    : `~${formatQuoteCompactNum(devBuyEstimate.graduationMcapQuote)} ${selectedQuote.symbol}`}
+                </span>
+              </span>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px" }}>
+              <span style={{ color: "var(--text-dim)" }}>Opening Price</span>
+              <span className="mono num" style={{ color: "var(--text-secondary)", textAlign: "right" }}>
+                {openingPriceUsdStr ? (
+                  <>
+                    <strong style={{ color: "var(--text)", fontWeight: 600 }}>{openingPriceUsdStr}</strong>{" "}
+                    <span style={{ color: "var(--text-dim)" }}>
+                      · {formatTinyPrice(devBuyEstimate.openingPriceQuote)} {selectedQuote.symbol}
+                    </span>
+                  </>
+                ) : (
+                  `${formatTinyPrice(devBuyEstimate.openingPriceQuote)} ${selectedQuote.symbol}`
+                )}
+              </span>
+            </div>
+
+            {devBuyEstimate.tokensOut > 0 && (
+              <div
+                style={{
+                  marginTop: "3px",
+                  paddingTop: "8px",
+                  borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "baseline",
+                  gap: "8px",
+                }}
+              >
+                <span style={{ color: devBuyEstimate.devHoldWarning ? "var(--warn)" : "var(--volt)", fontWeight: 700 }}>
+                  You Get
+                </span>
+                <span
+                  className="mono num"
+                  style={{
+                    fontWeight: 800,
+                    color: devBuyEstimate.devHoldWarning ? "var(--warn)" : "var(--volt)",
+                    textAlign: "right",
+                  }}
+                >
+                  ~{formatTokensCompact(devBuyEstimate.tokensOut)} ${previewSymbol} ({devBuyEstimate.supplyPct.toFixed(2)}%)
+                </span>
+              </div>
+            )}
+          </div>
 
           {/* Anti-Sniper Badge (only shown if enabled) */}
           {antiSniperMin > 0 && (
@@ -1765,27 +2625,6 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
             >
               <span>
                 Anti-Sniper: {effectiveAntiSniperStartPct}% → {(taxPct + 0.4).toFixed(1)}% total over {antiSniperMin}m
-              </span>
-            </div>
-          )}
-
-          {/* Optional Initial Dev Buy summary */}
-          {hasDevBuy && (
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                fontSize: "12px",
-                padding: "9px 12px",
-                borderRadius: "10px",
-                background: "rgba(198, 246, 0, 0.06)",
-                border: "1px solid var(--volt-border)",
-              }}
-            >
-              <span style={{ color: "var(--text-secondary)" }}>Initial Dev Buy</span>
-              <span className="mono num" style={{ fontWeight: 700, color: "var(--volt)" }}>
-                {devBuy.trim()} {selectedQuote.symbol}
               </span>
             </div>
           )}
@@ -1817,6 +2656,154 @@ export function LaunchStudioForm({ config, initialPreset, initialReward }: Props
           }
         }}
       />
+    </div>
+  );
+}
+
+interface DonutSegment {
+  readonly key: string;
+  readonly pct: number;
+  readonly color: string;
+}
+
+function SvgDonut({
+  ariaLabel,
+  mode,
+  segments,
+  centerPrimary,
+  centerSecondary,
+  centerColor,
+}: {
+  readonly ariaLabel: string;
+  readonly mode: "segments" | "neutral" | "error";
+  readonly segments: readonly DonutSegment[];
+  readonly centerPrimary: string;
+  readonly centerSecondary: string;
+  readonly centerColor: string;
+}): JSX.Element {
+  const size = 108;
+  const center = size / 2;
+  const radius = 41;
+  const strokeWidth = 9.5;
+  const circumference = 2 * Math.PI * radius;
+
+  let cumulativePct = 0;
+  const computedSegments = segments.map((seg) => {
+    const clamped = Math.max(0, Math.min(100, seg.pct));
+    const arcLen = (clamped / 100) * circumference;
+    const dashOffset = -(cumulativePct / 100) * circumference;
+    cumulativePct += clamped;
+    return { ...seg, clamped, arcLen, dashOffset };
+  });
+
+  return (
+    <div style={{ position: "relative", width: `${size}px`, height: `${size}px` }}>
+      <svg
+        width={size}
+        height={size}
+        viewBox={`0 0 ${size} ${size}`}
+        role="img"
+        aria-label={ariaLabel}
+        style={{ overflow: "visible" }}
+      >
+        <circle
+          cx={center}
+          cy={center}
+          r={radius}
+          fill="none"
+          stroke="rgba(255, 255, 255, 0.07)"
+          strokeWidth={strokeWidth}
+        />
+
+        {mode === "neutral" && (
+          <circle
+            cx={center}
+            cy={center}
+            r={radius}
+            fill="none"
+            stroke="rgba(255, 255, 255, 0.16)"
+            strokeWidth={strokeWidth}
+            strokeDasharray={`${circumference} ${circumference}`}
+            strokeDashoffset={0}
+            transform={`rotate(-90 ${center} ${center})`}
+            className="ls-donut-ring"
+          />
+        )}
+
+        {mode === "error" && (
+          <circle
+            cx={center}
+            cy={center}
+            r={radius}
+            fill="none"
+            stroke="#fb7185"
+            strokeWidth={strokeWidth}
+            strokeDasharray={`${circumference} ${circumference}`}
+            strokeDashoffset={0}
+            transform={`rotate(-90 ${center} ${center})`}
+            className="ls-donut-ring ls-donut-error"
+            style={{ filter: "drop-shadow(0 0 6px rgba(251, 113, 133, 0.45))" }}
+          />
+        )}
+
+        {mode === "segments" &&
+          computedSegments.map((seg) => (
+            <circle
+              key={seg.key}
+              cx={center}
+              cy={center}
+              r={radius}
+              fill="none"
+              stroke={seg.color}
+              strokeWidth={strokeWidth}
+              strokeLinecap="butt"
+              strokeDasharray={`${seg.arcLen} ${circumference}`}
+              strokeDashoffset={seg.dashOffset}
+              transform={`rotate(-90 ${center} ${center})`}
+              className="ls-donut-ring"
+              style={{
+                opacity: seg.clamped > 0 ? 1 : 0,
+                filter: seg.clamped > 0 ? `drop-shadow(0 0 5px ${seg.color}44)` : "none",
+              }}
+            />
+          ))}
+      </svg>
+
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          display: "grid",
+          placeItems: "center",
+          pointerEvents: "none",
+        }}
+      >
+        <div style={{ display: "grid", textAlign: "center", lineHeight: 1.15 }}>
+          <span
+            className="mono num"
+            style={{
+              fontSize: centerPrimary.length > 5 ? "13.5px" : "15.5px",
+              fontWeight: 800,
+              color: centerColor,
+              letterSpacing: "-0.02em",
+            }}
+          >
+            {centerPrimary}
+          </span>
+          <span
+            className="mono"
+            style={{
+              fontSize: "8.5px",
+              fontWeight: 700,
+              letterSpacing: "0.08em",
+              color: mode === "error" ? "#fb7185" : "var(--text-dim)",
+              marginTop: "2px",
+            }}
+          >
+            {centerSecondary}
+          </span>
+        </div>
+      </div>
     </div>
   );
 }

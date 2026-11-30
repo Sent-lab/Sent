@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import type { JSX } from "react";
-import { getConfig } from "../../lib/api.ts";
+import { getConfig, getPrices } from "../../lib/api.ts";
 import { LaunchStudioForm } from "../../components/LaunchStudioForm.tsx";
 
 export const metadata: Metadata = { title: "Launch" };
@@ -11,7 +11,7 @@ export default async function CreatePage({
 }: {
   searchParams: Promise<{ preset?: string | string[]; reward?: string | string[] }>;
 }): Promise<JSX.Element> {
-  const [config, resolvedParams] = await Promise.all([getConfig(), searchParams]);
+  const [config, prices, resolvedParams] = await Promise.all([getConfig(), getPrices(), searchParams]);
   const rawPreset = resolvedParams.preset;
   const rawReward = resolvedParams.reward;
   const initialPreset = typeof rawPreset === "string" ? rawPreset : undefined;
@@ -48,6 +48,7 @@ export default async function CreatePage({
 
         <LaunchStudioForm
           config={config}
+          prices={prices}
           {...(initialPreset !== undefined ? { initialPreset } : {})}
           {...(initialReward !== undefined ? { initialReward } : {})}
         />
