@@ -2,19 +2,33 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
-import { formatUnits } from "viem";
-import { findCuratedAsset } from "@sent/config";
+import { createPublicClient, erc20Abi, formatUnits, http } from "viem";
+import {
+  DEAD_ADDRESS,
+  ELYSIUM_MAINNET_RPC,
+  ELYSIUM_TESTNET_CHAIN_ID,
+  ELYSIUM_TESTNET_RPC,
+  PROTOCOL_CONSTANTS,
+  UNISWAP_V4_99901,
+  findCuratedAsset,
+} from "@sent/config";
 import type { Channel, FreshnessState } from "@sent/realtime";
 import {
+  formatUsdCompact,
   getCandles,
+  getVaultEvents,
+  resolveUsdPrice,
   type AppConfig,
   type CandleView,
   type MarketView,
+  type PriceSnapshot,
   type SwapView,
+  type VaultEventView,
 } from "../lib/api.ts";
-import { truncateAddress, truncateHash } from "../lib/format.ts";
+import { formatRelativeTime, truncateAddress, truncateHash } from "../lib/format.ts";
 import { useLive } from "../lib/live.ts";
 import { parseTokenMetadata } from "../lib/metadata.ts";
+import { useWatchlist } from "../lib/watchlist.ts";
 import { Chart, TIMEFRAMES, type Candle } from "./Chart.tsx";
 import { DividendClaimCard } from "./DividendClaimCard.tsx";
 import { SwapPanelV4 } from "./SwapPanelV4.tsx";
@@ -24,9 +38,25 @@ interface Props {
   readonly market: MarketView;
   readonly initialSwaps: readonly SwapView[];
   readonly initialCandles: readonly CandleView[];
+  readonly initialVaultEvents: readonly VaultEventView[];
+  readonly prices: PriceSnapshot;
+}
+
+type BottomTab = "trades" | "vault" | "supply";
+
+interface SupplySnapshot {
+  readonly poolLocked: bigint;
+  readonly burned: bigint;
+  readonly creatorHolding: bigint;
+  readonly circulating: bigint;
+  readonly totalSupply: bigint;
 }
 
 const EXPLORER_TX_BASE = "https://elysium.kinetiq.xyz/explorer/tx";
+const EXPLORER_ADDRESS_BASE = "https://elysium.kinetiq.xyz/explorer/address";
+const EXPLORER_TOKEN_BASE = "https://elysium.kinetiq.xyz/explorer/token";
+
+const UTC_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
 function safeBigInt(raw: string | undefined): bigint {
   if (!raw) return 0n;
@@ -81,6 +111,16 @@ function formatUnitsCompact(raw: string, decimals: number, maxFrac = 2): string 
   return formatCompactNumber(num, maxFrac);
 }
 
+function formatSpotNumber(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value >= 1_000) return formatCompactNumber(value, 2);
+  if (value >= 1) return value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  if (value >= 0.01) return value.toFixed(4);
+  if (value >= 0.0001) return value.toFixed(6);
+  if (value >= 0.000001) return value.toFixed(8).replace(/0+$/, "");
+  return value.toExponential(2);
+}
+
 function formatCountdown(remainingSec: number): string {
   const clamped = Math.max(0, Math.floor(remainingSec));
   const mins = Math.floor(clamped / 60);
@@ -88,17 +128,44 @@ function formatCountdown(remainingSec: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
+function formatUtcShort(tsSec: number): string {
+  if (!Number.isFinite(tsSec) || tsSec <= 0) return "—";
+  const d = new Date(tsSec * 1000);
+  const mon = UTC_MONTHS[d.getUTCMonth()] ?? "";
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${mon} ${day}, ${hh}:${mm} UTC`;
+}
+
+function formatWholeTokens(raw: bigint): string {
+  const num = Number(formatUnits(raw, 18));
+  if (!Number.isFinite(num) || num <= 0) return "0";
+  return Math.round(num).toLocaleString("en-US");
+}
+
+function pctOfSupply(part: bigint, total: bigint): number {
+  if (total <= 0n || part <= 0n) return 0;
+  // Scale by 10_000 for 0.01% precision in integer arithmetic before converting to number
+  const bps = Number((part * 10_000n) / total);
+  return Math.max(0, Math.min(100, bps / 100));
+}
+
 export function TerminalWorkspace({
   config,
   market,
   initialSwaps,
   initialCandles,
+  initialVaultEvents,
+  prices,
 }: Props): JSX.Element {
   const channels = useMemo<readonly Channel[]>(
     () => [{ kind: "market", market: market.poolId }],
     [market.poolId],
   );
   const live = useLive(channels);
+  const watchlist = useWatchlist();
+  const isSaved = watchlist.has(market.token);
 
   const [intervalSeconds, setIntervalSeconds] = useState<number>(300);
   const [candles, setCandles] = useState<readonly CandleView[]>(initialCandles);
@@ -106,18 +173,109 @@ export function TerminalWorkspace({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nowSec, setNowSec] = useState<number | null>(null);
   const [avatarFailed, setAvatarFailed] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<BottomTab>("trades");
+
+  // Vault ledger state (seeded from SSR, soft-refreshed when viewing the Vault tab)
+  const [vaultEvents, setVaultEvents] = useState<readonly VaultEventView[]>(initialVaultEvents);
+  const [vaultRefreshing, setVaultRefreshing] = useState<boolean>(false);
+
+  // Live on-chain Supply & Distribution snapshot (fetched via viem when Supply tab is viewed)
+  const [supply, setSupply] = useState<SupplySnapshot | null>(null);
+  const [supplyLoading, setSupplyLoading] = useState<boolean>(false);
+  const [supplyError, setSupplyError] = useState<boolean>(false);
+  const [supplyReloadTick, setSupplyReloadTick] = useState<number>(0);
+
   const reqIdRef = useRef(0);
 
   const tokenMeta = useMemo(() => parseTokenMetadata(market.metadataUri), [market.metadataUri]);
   const showAvatarImg = Boolean(tokenMeta.image) && !avatarFailed;
 
-  // Tick 1s clock client-side for live anti-sniper countdown without SSR hydration mismatch
+  // Tick 1s clock client-side for live anti-sniper countdown & relative timestamps without SSR hydration mismatch
   useEffect(() => {
     const updateNow = () => setNowSec(Math.floor(Date.now() / 1000));
     updateNow();
     const timer = setInterval(updateNow, 1_000);
     return () => clearInterval(timer);
   }, []);
+
+  // Soft-refresh vault events when switching to the Vault Ledger tab
+  useEffect(() => {
+    if (activeTab !== "vault") return;
+    let cancelled = false;
+    setVaultRefreshing(true);
+    void getVaultEvents(market.poolId, 60)
+      .then((fresh) => {
+        if (!cancelled) setVaultEvents(fresh);
+      })
+      .finally(() => {
+        if (!cancelled) setVaultRefreshing(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, market.poolId]);
+
+  // Fetch live on-chain balanceOf distribution for PoolManager, 0xdead, and Creator
+  const poolManagerAddress = config.contracts.uniswapV4.poolManager ?? UNISWAP_V4_99901.poolManager;
+
+  useEffect(() => {
+    if (activeTab !== "supply") return;
+    let cancelled = false;
+    setSupplyLoading(true);
+    setSupplyError(false);
+
+    const rpcUrl = config.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
+    const client = createPublicClient({ transport: http(rpcUrl) });
+
+    void Promise.all([
+      client.readContract({
+        address: market.token,
+        abi: erc20Abi,
+        functionName: "balanceOf",
+        args: [poolManagerAddress],
+      }),
+      client.readContract({
+        address: market.token,
+        abi: erc20Abi,
+        functionName: "balanceOf",
+        args: [DEAD_ADDRESS],
+      }),
+      client.readContract({
+        address: market.token,
+        abi: erc20Abi,
+        functionName: "balanceOf",
+        args: [market.creator],
+      }),
+    ])
+      .then(([poolLocked, burned, creatorHolding]) => {
+        if (cancelled) return;
+        const totalSupply = PROTOCOL_CONSTANTS.totalSupplyWei;
+        const creatorLower = market.creator.toLowerCase();
+        const dedupedCreator =
+          creatorLower === poolManagerAddress.toLowerCase() || creatorLower === DEAD_ADDRESS.toLowerCase()
+            ? 0n
+            : creatorHolding;
+        const accounted = poolLocked + burned + dedupedCreator;
+        const circulating = totalSupply > accounted ? totalSupply - accounted : 0n;
+        setSupply({
+          poolLocked,
+          burned,
+          creatorHolding,
+          circulating,
+          totalSupply,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setSupplyError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setSupplyLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, market.token, market.creator, poolManagerAddress, config.chainId, supplyReloadTick]);
 
   const handleIntervalChange = useCallback(
     (nextSeconds: number) => {
@@ -254,6 +412,28 @@ export function TerminalWorkspace({
     return Math.floor(market.graduatedAt / intervalSeconds) * intervalSeconds;
   }, [market.graduatedAt, intervalSeconds]);
 
+  // Live $USD spot pricing resolved from HyperCore price snapshot
+  const quoteUsd = useMemo(
+    () => resolveUsdPrice(prices, market.quote, market.quoteSymbol),
+    [prices, market.quote, market.quoteSymbol],
+  );
+  const rewardUsd = useMemo(
+    () => resolveUsdPrice(prices, market.rewardToken, market.rewardSymbol),
+    [prices, market.rewardToken, market.rewardSymbol],
+  );
+
+  const marketCapUsd = quoteUsd !== null ? market.marketCapQuote * quoteUsd : null;
+  const priceUsd = quoteUsd !== null ? market.priceQuote * quoteUsd : null;
+  const volumeQuoteNum = Number(formatUnits(safeBigInt(market.volumeQuote), market.quoteDecimals));
+  const volumeUsd = quoteUsd !== null ? volumeQuoteNum * quoteUsd : null;
+
+  const burnedWei = safeBigInt(market.totalBurned);
+  const burnedTokensNum = Number(formatUnits(burnedWei, 18));
+  const burnedPctSupply = (burnedTokensNum / 1_000_000_000) * 100;
+
+  const dividendsNum = Number(formatUnits(safeBigInt(market.totalDividends), rewardDecimals));
+  const dividendsUsd = rewardUsd !== null && dividendsNum > 0 ? dividendsNum * rewardUsd : null;
+
   // Derive WebSocket Freshness Pill state
   const freshnessState: FreshnessState = useMemo(() => {
     if (live.freshness) return live.freshness.state;
@@ -277,6 +457,13 @@ export function TerminalWorkspace({
   const progressPct = Math.max(0, Math.min(100, market.graduationProgressBps / 100));
   const vaultTaxPct = (market.creatorFeePips / 10_000).toFixed(2);
   const protocolFeePct = (market.protocolFeePips / 10_000).toFixed(2);
+
+  const shareIntentUrl = useMemo(() => {
+    const shareText = `Trading $${market.symbol} (${market.name}) on @sentmarkets — Uniswap V4 on Kinetiq Elysium with permanently locked LP${
+      market.holderBps > 0 ? ` & on-chain ${market.rewardSymbol} dividends` : ""
+    }.`;
+    return `https://x.com/intent/tweet?text=${encodeURIComponent(shareText)}`;
+  }, [market.symbol, market.name, market.holderBps, market.rewardSymbol]);
 
   const handleCopy = async (key: string, value: string) => {
     try {
@@ -338,7 +525,7 @@ export function TerminalWorkspace({
               )}
             </div>
 
-            <div style={{ display: "grid", gap: "4px" }}>
+            <div style={{ display: "grid", gap: "5px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
                 <h1
                   style={{
@@ -353,6 +540,49 @@ export function TerminalWorkspace({
                 <span style={{ fontSize: "15px", color: "var(--text-dim)", fontWeight: 500 }}>
                   {market.name}
                 </span>
+
+                {/* Watchlist Star + Share on X */}
+                <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", marginLeft: "2px" }}>
+                  <button
+                    type="button"
+                    onClick={() => watchlist.toggle(market.token)}
+                    aria-pressed={isSaved}
+                    title={isSaved ? `Remove $${market.symbol} from watchlist` : `Save $${market.symbol} to watchlist`}
+                    className="mono"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      padding: "4px 10px",
+                      borderRadius: "999px",
+                      fontSize: "11px",
+                      fontWeight: 700,
+                      border: isSaved ? "1px solid var(--volt-border)" : "1px solid var(--border-strong)",
+                      background: isSaved ? "var(--volt-dim)" : "rgba(255, 255, 255, 0.03)",
+                      color: isSaved ? "var(--volt)" : "var(--text-secondary)",
+                      transition: "all var(--dur-fast) var(--ease-out)",
+                    }}
+                  >
+                    <span style={{ fontSize: "12.5px", lineHeight: 1 }}>{isSaved ? "★" : "☆"}</span>
+                    <span>{isSaved ? "Saved" : "Watch"}</span>
+                  </button>
+
+                  <a
+                    href={shareIntentUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-subtle mono"
+                    title={`Share $${market.symbol} on X`}
+                    style={{
+                      padding: "4px 10px",
+                      borderRadius: "999px",
+                      fontSize: "11px",
+                      fontWeight: 700,
+                    }}
+                  >
+                    Share 𝕏
+                  </a>
+                </div>
               </div>
 
               <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
@@ -441,31 +671,65 @@ export function TerminalWorkspace({
           </div>
         </div>
 
-        {/* Right KPI Strip */}
+        {/* Right KPI Strip — Live $USD + Quote Subtitles */}
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(112px, auto))",
-            gap: "12px 20px",
-            alignItems: "center",
+            gridTemplateColumns: "repeat(auto-fit, minmax(118px, auto))",
+            gap: "14px 22px",
+            alignItems: "start",
           }}
         >
           <KpiCell
-            label={`Market Cap (${market.quoteSymbol})`}
-            value={`${formatCompactNumber(market.marketCapQuote)} ${market.quoteSymbol}`}
+            label="Market Cap"
+            value={
+              formatUsdCompact(marketCapUsd) ??
+              `${formatCompactNumber(market.marketCapQuote)} ${market.quoteSymbol}`
+            }
+            sub={
+              marketCapUsd !== null
+                ? `${formatCompactNumber(market.marketCapQuote)} ${market.quoteSymbol}`
+                : undefined
+            }
+          />
+          <KpiCell
+            label="Price"
+            value={
+              priceUsd !== null
+                ? `$${formatSpotNumber(priceUsd)}`
+                : `${formatSpotNumber(market.priceQuote)} ${market.quoteSymbol}`
+            }
+            sub={
+              priceUsd !== null
+                ? `${formatSpotNumber(market.priceQuote)} ${market.quoteSymbol}`
+                : undefined
+            }
           />
           <KpiCell
             label="Volume"
-            value={`${formatUnitsCompact(market.volumeQuote, market.quoteDecimals, 2)} ${market.quoteSymbol}`}
+            value={
+              formatUsdCompact(volumeUsd) ??
+              `${formatCompactNumber(volumeQuoteNum, 2)} ${market.quoteSymbol}`
+            }
+            sub={
+              volumeUsd !== null
+                ? `${formatCompactNumber(volumeQuoteNum, 2)} ${market.quoteSymbol}`
+                : undefined
+            }
           />
           <KpiCell
             label="Burned to 0xdead"
-            value={formatUnitsCompact(market.totalBurned, 18, 1)}
+            value={`${formatCompactNumber(burnedTokensNum, 2)} · ${burnedPctSupply.toFixed(2)}%`}
+            sub={`of 1B $${market.symbol}`}
             accent="warn"
           />
           <KpiCell
             label="Dividends Streamed"
             value={`${formatUnitsCompact(market.totalDividends, rewardDecimals, 3)} ${market.rewardSymbol}`}
+            sub={
+              formatUsdCompact(dividendsUsd) ??
+              (market.holderBps > 0 ? `${market.holderBps / 100}% stream` : "No dividend stream")
+            }
             accent="volt"
           />
           <KpiCell
@@ -551,7 +815,7 @@ export function TerminalWorkspace({
           </span>
           <div className="mono num" style={{ display: "flex", alignItems: "center", gap: "12px", fontSize: "11.5px" }}>
             <span style={{ color: "var(--text-dim)" }}>
-              Tick {market.currentTick.toLocaleString("en-US")} → Graduation Tick{" "}
+              Price Level {market.currentTick.toLocaleString("en-US")} → Target{" "}
               {market.graduationTick.toLocaleString("en-US")}
             </span>
             <strong style={{ color: market.graduated ? "var(--up)" : "var(--volt)" }}>
@@ -569,7 +833,7 @@ export function TerminalWorkspace({
 
       {/* 4. Main .grid-terminal Split Layout */}
       <div className="grid-terminal">
-        {/* LEFT COLUMN: Interactive Chart + Live Trade Tape */}
+        {/* LEFT COLUMN: Interactive Chart + Institutional 3-Tab Ledger */}
         <div style={{ display: "grid", gap: "18px", minWidth: 0 }}>
           {/* Interactive Candlestick Chart Card */}
           <section className="glass-card" style={{ padding: "18px", display: "grid", gap: "12px" }}>
@@ -640,140 +904,765 @@ export function TerminalWorkspace({
             )}
           </section>
 
-          {/* Live V4 Trade Tape Card */}
+          {/* 3 Sleek Institutional Tabs Below Chart */}
           <section className="glass-card" style={{ overflow: "hidden" }}>
             <div
               style={{
-                padding: "16px 18px",
+                padding: "12px 18px",
                 borderBottom: "1px solid var(--border)",
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
-                gap: "10px",
+                gap: "12px",
                 flexWrap: "wrap",
+                background: "rgba(255, 255, 255, 0.015)",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span className="live-dot-up" />
-                <span className="eyebrow">LIVE V4 TRADE TAPE</span>
-                <span className="pill mono" style={{ padding: "2px 8px", fontSize: "10.5px" }}>
-                  {swaps.length} SWAPS
-                </span>
+              <div
+                role="tablist"
+                aria-label="Market ledger tabs"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  flexWrap: "wrap",
+                }}
+              >
+                <TabButton
+                  active={activeTab === "trades"}
+                  onClick={() => setActiveTab("trades")}
+                  dot="up"
+                >
+                  Trades ({swaps.length})
+                </TabButton>
+                <TabButton
+                  active={activeTab === "vault"}
+                  onClick={() => setActiveTab("vault")}
+                >
+                  Vault &amp; Burn Ledger ({vaultEvents.length})
+                </TabButton>
+                <TabButton
+                  active={activeTab === "supply"}
+                  onClick={() => setActiveTab("supply")}
+                >
+                  Supply &amp; Distribution
+                </TabButton>
               </div>
+
               <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
-                Elysium {config.chainId} · Verified On-Chain Events
+                {activeTab === "trades"
+                  ? `Elysium ${config.chainId} · Verified On-Chain Swaps`
+                  : activeTab === "vault"
+                    ? vaultRefreshing
+                      ? "Syncing vault ledger…"
+                      : "On-Chain Burns & Dividend Payouts"
+                    : "Live On-Chain Balances · 1B Fixed Supply"}
               </span>
             </div>
 
-            <div style={{ overflowX: "auto" }}>
-              <table className="table-luxury">
-                <thead>
-                  <tr>
-                    <th>SIDE</th>
-                    <th>QUOTE AMOUNT ({market.quoteSymbol})</th>
-                    <th>TOKEN AMOUNT ({market.symbol})</th>
-                    <th>FEE ({market.quoteSymbol})</th>
-                    <th title="Swap executor or router contract emitted by V4 PoolManager">EXECUTOR</th>
-                    <th style={{ textAlign: "right" }}>TX</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {swaps.length === 0 ? (
+            {/* TAB 1: Trades */}
+            {activeTab === "trades" && (
+              <div style={{ overflowX: "auto" }}>
+                <table className="table-luxury">
+                  <thead>
                     <tr>
-                      <td
-                        colSpan={6}
-                        style={{ padding: "36px 16px", textAlign: "center", color: "var(--text-dim)", fontSize: "13px" }}
-                      >
-                        No V4 swaps recorded yet for ${market.symbol}. Execute the first trade on the right.
-                      </td>
+                      <th>SIDE</th>
+                      <th>USD VALUE</th>
+                      <th>QUOTE ({market.quoteSymbol})</th>
+                      <th>TOKEN ({market.symbol})</th>
+                      <th>FEE ({market.quoteSymbol})</th>
+                      <th title="Swap executor or router address">EXECUTOR</th>
+                      <th>TIME</th>
+                      <th style={{ textAlign: "right" }}>TX</th>
                     </tr>
-                  ) : (
-                    swaps.map((s) => {
-                      const isBuyRow = s.side === "BUY";
-                      const totalFeeWei = safeBigInt(s.vaultFee) + safeBigInt(s.protocolFee);
-                      const quoteFormatted = Number(
-                        formatUnits(safeBigInt(s.quoteAmount), market.quoteDecimals),
-                      ).toLocaleString("en-US", {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 4,
-                      });
-                      const tokenFormatted = Number(
-                        formatUnits(safeBigInt(s.tokenAmount), 18),
-                      ).toLocaleString("en-US", { maximumFractionDigits: 0 });
-                      const feeNum = Number(formatUnits(totalFeeWei, market.quoteDecimals));
-                      const feeFormatted =
-                        totalFeeWei === 0n
-                          ? "0"
-                          : feeNum > 0 && feeNum < 0.0001
-                            ? "<0.0001"
-                            : feeNum.toLocaleString("en-US", {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 5,
-                              });
+                  </thead>
+                  <tbody>
+                    {swaps.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={8}
+                          style={{ padding: "36px 16px", textAlign: "center", color: "var(--text-dim)", fontSize: "13px" }}
+                        >
+                          No V4 swaps recorded yet for ${market.symbol}. Execute the first trade on the right.
+                        </td>
+                      </tr>
+                    ) : (
+                      swaps.map((s) => {
+                        const isBuyRow = s.side === "BUY";
+                        const totalFeeWei = safeBigInt(s.vaultFee) + safeBigInt(s.protocolFee);
+                        const quoteNum = Number(formatUnits(safeBigInt(s.quoteAmount), market.quoteDecimals));
+                        const tradeUsd = quoteUsd !== null ? quoteNum * quoteUsd : null;
+                        const tradeUsdLabel = formatUsdCompact(tradeUsd) ?? "—";
+                        const quoteFormatted = quoteNum.toLocaleString("en-US", {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 4,
+                        });
+                        const tokenFormatted = Number(
+                          formatUnits(safeBigInt(s.tokenAmount), 18),
+                        ).toLocaleString("en-US", { maximumFractionDigits: 0 });
+                        const feeNum = Number(formatUnits(totalFeeWei, market.quoteDecimals));
+                        const feeFormatted =
+                          totalFeeWei === 0n
+                            ? "0"
+                            : feeNum > 0 && feeNum < 0.0001
+                              ? "<0.0001"
+                              : feeNum.toLocaleString("en-US", {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 5,
+                                });
+                        const timeLabel =
+                          nowSec !== null ? formatRelativeTime(s.timestamp, nowSec) : formatUtcShort(s.timestamp);
 
-                      return (
-                        <tr key={`${s.txHash}-${s.blockNumber}-${s.logIndex}`}>
-                          <td>
-                            <span
-                              className="mono"
+                        return (
+                          <tr key={`${s.txHash}-${s.blockNumber}-${s.logIndex}`}>
+                            <td>
+                              <span
+                                className="mono"
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  padding: "3px 9px",
+                                  borderRadius: "999px",
+                                  fontSize: "11px",
+                                  fontWeight: 700,
+                                  background: isBuyRow ? "var(--up-dim)" : "var(--down-dim)",
+                                  color: isBuyRow ? "var(--up)" : "var(--down)",
+                                  border: isBuyRow
+                                    ? "1px solid rgba(52, 211, 153, 0.35)"
+                                    : "1px solid rgba(251, 113, 133, 0.35)",
+                                }}
+                              >
+                                {s.side}
+                              </span>
+                            </td>
+                            <td
+                              className="mono num"
                               style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                padding: "3px 9px",
-                                borderRadius: "999px",
-                                fontSize: "11px",
                                 fontWeight: 700,
-                                background: isBuyRow ? "var(--up-dim)" : "var(--down-dim)",
                                 color: isBuyRow ? "var(--up)" : "var(--down)",
-                                border: isBuyRow
-                                  ? "1px solid rgba(52, 211, 153, 0.35)"
-                                  : "1px solid rgba(251, 113, 133, 0.35)",
+                                whiteSpace: "nowrap",
                               }}
                             >
-                              {s.side}
-                            </span>
-                          </td>
-                          <td className="mono num" style={{ fontWeight: 600, color: "var(--text)" }}>
-                            {quoteFormatted}
-                          </td>
-                          <td className="mono num" style={{ color: "var(--text-secondary)" }}>
-                            {tokenFormatted}
-                          </td>
-                          <td className="mono num" style={{ color: "var(--text-dim)" }}>
-                            {feeFormatted}
-                          </td>
-                          <td className="mono" style={{ color: "var(--text-dim)" }}>
-                            {truncateAddress(s.sender)}
-                          </td>
-                          <td className="mono" style={{ textAlign: "right" }}>
-                            <a
-                              href={`${EXPLORER_TX_BASE}/${s.txHash}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              style={{
-                                color: "var(--volt)",
-                                fontSize: "12px",
-                                fontWeight: 600,
-                              }}
+                              {tradeUsdLabel}
+                            </td>
+                            <td className="mono num" style={{ fontWeight: 600, color: "var(--text)" }}>
+                              {quoteFormatted}
+                            </td>
+                            <td className="mono num" style={{ color: "var(--text-secondary)" }}>
+                              {tokenFormatted}
+                            </td>
+                            <td className="mono num" style={{ color: "var(--text-dim)" }}>
+                              {feeFormatted}
+                            </td>
+                            <td className="mono" style={{ color: "var(--text-dim)" }}>
+                              <a
+                                href={`${EXPLORER_ADDRESS_BASE}/${s.sender}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{ color: "var(--text-secondary)" }}
+                              >
+                                {truncateAddress(s.sender)}
+                              </a>
+                            </td>
+                            <td
+                              className="mono"
+                              title={formatUtcShort(s.timestamp)}
+                              style={{ color: "var(--text-dim)", fontSize: "11.5px", whiteSpace: "nowrap" }}
                             >
-                              {truncateHash(s.txHash)} ↗
-                            </a>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
+                              {timeLabel}
+                            </td>
+                            <td className="mono" style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                              <a
+                                href={`${EXPLORER_TX_BASE}/${s.txHash}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{
+                                  color: "var(--volt)",
+                                  fontSize: "12px",
+                                  fontWeight: 600,
+                                }}
+                              >
+                                {truncateHash(s.txHash)} ↗
+                              </a>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* TAB 2: Vault & Burn Ledger */}
+            {activeTab === "vault" && (
+              <div style={{ overflowX: "auto" }}>
+                {vaultEvents.length === 0 ? (
+                  <div
+                    style={{
+                      padding: "44px 24px",
+                      textAlign: "center",
+                      display: "grid",
+                      gap: "8px",
+                      justifyItems: "center",
+                    }}
+                  >
+                    <span className="eyebrow">VAULT LEDGER ARMED</span>
+                    <p style={{ fontSize: "13.5px", color: "var(--text-secondary)", maxWidth: "460px", lineHeight: 1.55 }}>
+                      No vault flushes, buyback burns, or dividend payouts have executed yet for ${market.symbol}.
+                      Once trading fees accrue and the vault flushes, every verified event appears here automatically.
+                    </p>
+                  </div>
+                ) : (
+                  <table className="table-luxury">
+                    <thead>
+                      <tr>
+                        <th>EVENT</th>
+                        <th>AMOUNT</th>
+                        <th>ACTOR</th>
+                        <th>TIME</th>
+                        <th style={{ textAlign: "right" }}>TX</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {vaultEvents.map((ev) => {
+                        const style = vaultEventStyle(ev.kind);
+                        const summary = formatVaultEventAmounts(ev, market, rewardDecimals, quoteUsd, rewardUsd);
+                        const timeLabel =
+                          nowSec !== null ? formatRelativeTime(ev.timestamp, nowSec) : formatUtcShort(ev.timestamp);
+
+                        return (
+                          <tr key={`${ev.txHash}-${ev.blockNumber}-${ev.logIndex}`}>
+                            <td>
+                              <span
+                                className="mono"
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  padding: "3px 9px",
+                                  borderRadius: "999px",
+                                  fontSize: "10.5px",
+                                  fontWeight: 700,
+                                  letterSpacing: "0.04em",
+                                  background: style.bg,
+                                  color: style.color,
+                                  border: `1px solid ${style.border}`,
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {style.label}
+                              </span>
+                            </td>
+                            <td>
+                              <div style={{ display: "grid", gap: "2px" }}>
+                                <span className="mono num" style={{ fontWeight: 700, color: "var(--text)" }}>
+                                  {summary.primary}
+                                </span>
+                                {summary.secondary && (
+                                  <span className="mono num" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
+                                    {summary.secondary}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="mono" style={{ color: "var(--text-dim)" }}>
+                              {ev.actor ? (
+                                <a
+                                  href={`${EXPLORER_ADDRESS_BASE}/${ev.actor}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  style={{ color: "var(--text-secondary)" }}
+                                >
+                                  {truncateAddress(ev.actor)}
+                                </a>
+                              ) : (
+                                <span>Vault Auto</span>
+                              )}
+                            </td>
+                            <td
+                              className="mono"
+                              title={formatUtcShort(ev.timestamp)}
+                              style={{ color: "var(--text-dim)", fontSize: "11.5px", whiteSpace: "nowrap" }}
+                            >
+                              {timeLabel}
+                            </td>
+                            <td className="mono" style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                              <a
+                                href={`${EXPLORER_TX_BASE}/${ev.txHash}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{ color: "var(--volt)", fontSize: "12px", fontWeight: 600 }}
+                              >
+                                {truncateHash(ev.txHash)} ↗
+                              </a>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
+
+            {/* TAB 3: Supply & Distribution */}
+            {activeTab === "supply" && (
+              <div style={{ padding: "22px 20px" }}>
+                {supplyLoading && !supply ? (
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "minmax(180px, 210px) 1fr",
+                      gap: "24px",
+                      alignItems: "center",
+                    }}
+                  >
+                    <div
+                      className="skeleton"
+                      style={{ width: "176px", height: "176px", borderRadius: "999px", marginInline: "auto" }}
+                    />
+                    <div style={{ display: "grid", gap: "12px" }}>
+                      <div className="skeleton" style={{ height: "42px" }} />
+                      <div className="skeleton" style={{ height: "42px" }} />
+                      <div className="skeleton" style={{ height: "42px" }} />
+                      <div className="skeleton" style={{ height: "42px" }} />
+                    </div>
+                  </div>
+                ) : supplyError && !supply ? (
+                  <div
+                    style={{
+                      padding: "32px 16px",
+                      textAlign: "center",
+                      display: "grid",
+                      gap: "10px",
+                      justifyItems: "center",
+                    }}
+                  >
+                    <span style={{ color: "var(--warn)", fontSize: "13px" }}>
+                      Unable to fetch live on-chain token distribution from Elysium RPC.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSupplyReloadTick((n) => n + 1)}
+                      className="btn-subtle mono"
+                    >
+                      Retry RPC Read
+                    </button>
+                  </div>
+                ) : supply ? (
+                  <SupplyDistributionPanel
+                    symbol={market.symbol}
+                    tokenAddress={market.token}
+                    poolManagerAddress={poolManagerAddress}
+                    creatorAddress={market.creator}
+                    supply={supply}
+                    refreshing={supplyLoading}
+                    onRefresh={() => setSupplyReloadTick((n) => n + 1)}
+                  />
+                ) : null}
+              </div>
+            )}
           </section>
         </div>
 
         {/* RIGHT COLUMN (Sticky): Swap Panel + Dividend Vault Card */}
         <aside style={{ position: "sticky", top: "88px", display: "grid", gap: "16px" }}>
-          <SwapPanelV4 market={market} config={config} />
+          <SwapPanelV4 market={market} config={config} prices={prices} />
           <DividendClaimCard market={market} config={config} />
         </aside>
+      </div>
+    </div>
+  );
+}
+
+function TabButton({
+  active,
+  onClick,
+  dot,
+  children,
+}: {
+  readonly active: boolean;
+  readonly onClick: () => void;
+  readonly dot?: "up" | undefined;
+  readonly children: React.ReactNode;
+}): JSX.Element {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className="mono"
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: "7px",
+        padding: "7px 12px",
+        borderRadius: "8px",
+        fontSize: "12px",
+        fontWeight: 700,
+        border: active ? "1px solid var(--volt-border)" : "1px solid transparent",
+        background: active ? "var(--volt-dim)" : "transparent",
+        color: active ? "var(--volt)" : "var(--text-dim)",
+        transition: "all var(--dur-fast) var(--ease-out)",
+      }}
+    >
+      {dot === "up" && <span className="live-dot-up" />}
+      {children}
+    </button>
+  );
+}
+
+function vaultEventStyle(kind: VaultEventView["kind"]): {
+  label: string;
+  color: string;
+  bg: string;
+  border: string;
+} {
+  switch (kind) {
+    case "BUYBACK_BURN":
+      return {
+        label: "BUYBACK & BURN",
+        color: "var(--warn)",
+        bg: "var(--warn-dim)",
+        border: "rgba(251, 191, 36, 0.38)",
+      };
+    case "DIVIDENDS_STREAMED":
+      return {
+        label: "DIVIDENDS STREAMED",
+        color: "var(--volt)",
+        bg: "var(--volt-dim)",
+        border: "var(--volt-border)",
+      };
+    case "DIVIDENDS_CLAIMED":
+      return {
+        label: "DIVIDENDS CLAIMED",
+        color: "var(--up)",
+        bg: "var(--up-dim)",
+        border: "rgba(52, 211, 153, 0.35)",
+      };
+    case "CREATOR_CLAIMED":
+      return {
+        label: "CREATOR CLAIMED",
+        color: "var(--info)",
+        bg: "var(--info-dim)",
+        border: "rgba(96, 165, 250, 0.35)",
+      };
+    case "FLUSH":
+      return {
+        label: "VAULT FLUSH",
+        color: "var(--text-secondary)",
+        bg: "rgba(255, 255, 255, 0.06)",
+        border: "var(--border-strong)",
+      };
+  }
+}
+
+function formatVaultEventAmounts(
+  ev: VaultEventView,
+  market: MarketView,
+  rewardDecimals: number,
+  quoteUsd: number | null,
+  rewardUsd: number | null,
+): { primary: string; secondary?: string | undefined } {
+  if (ev.kind === "BUYBACK_BURN") {
+    const tokensBurned = formatUnitsCompact(ev.amountB, 18, 2);
+    const quoteSpentNum = Number(formatUnits(safeBigInt(ev.amountA), market.quoteDecimals));
+    const quoteSpentLabel = `${formatCompactNumber(quoteSpentNum, 4)} ${market.quoteSymbol}`;
+    const usdStr = quoteUsd !== null ? formatUsdCompact(quoteSpentNum * quoteUsd) : null;
+    return {
+      primary: `${tokensBurned} $${market.symbol} burned`,
+      secondary: usdStr ? `Spent ${quoteSpentLabel} (${usdStr})` : `Spent ${quoteSpentLabel}`,
+    };
+  }
+
+  if (ev.kind === "DIVIDENDS_STREAMED" || ev.kind === "DIVIDENDS_CLAIMED") {
+    const dec = ev.asset ? ev.assetDecimals : rewardDecimals;
+    const sym = ev.assetSymbol ?? market.rewardSymbol;
+    const amtNum = Number(formatUnits(safeBigInt(ev.amountA), dec));
+    const usdStr = rewardUsd !== null ? formatUsdCompact(amtNum * rewardUsd) : null;
+    const note = ev.kind === "DIVIDENDS_STREAMED" ? "1h linear stream" : "Holder payout";
+    return {
+      primary: `${formatCompactNumber(amtNum, 4)} ${sym}`,
+      secondary: usdStr ? `${usdStr} · ${note}` : note,
+    };
+  }
+
+  if (ev.kind === "CREATOR_CLAIMED") {
+    const amtNum = Number(formatUnits(safeBigInt(ev.amountA), market.quoteDecimals));
+    const usdStr = quoteUsd !== null ? formatUsdCompact(amtNum * quoteUsd) : null;
+    return {
+      primary: `${formatCompactNumber(amtNum, 4)} ${market.quoteSymbol}`,
+      secondary: usdStr ? `${usdStr} · Creator payout` : "Creator payout",
+    };
+  }
+
+  const dec = ev.asset ? ev.assetDecimals : market.quoteDecimals;
+  const sym = ev.assetSymbol ?? market.quoteSymbol;
+  const amtNum = Number(formatUnits(safeBigInt(ev.amountA), dec));
+  return {
+    primary: `${formatCompactNumber(amtNum, 4)} ${sym}`,
+    secondary: "Fee routing flush",
+  };
+}
+
+function SupplyDistributionPanel({
+  symbol,
+  tokenAddress,
+  poolManagerAddress,
+  creatorAddress,
+  supply,
+  refreshing,
+  onRefresh,
+}: {
+  readonly symbol: string;
+  readonly tokenAddress: `0x${string}`;
+  readonly poolManagerAddress: `0x${string}`;
+  readonly creatorAddress: `0x${string}`;
+  readonly supply: SupplySnapshot;
+  readonly refreshing: boolean;
+  readonly onRefresh: () => void;
+}): JSX.Element {
+  const poolPct = pctOfSupply(supply.poolLocked, supply.totalSupply);
+  const burnedPct = pctOfSupply(supply.burned, supply.totalSupply);
+  const creatorPct = pctOfSupply(supply.creatorHolding, supply.totalSupply);
+  const circulatingPct = pctOfSupply(supply.circulating, supply.totalSupply);
+  const creatorConcentrated = creatorPct > 10;
+
+  const rows = [
+    {
+      key: "pool",
+      label: "Locked in V4 Pool",
+      badge: "Permanently Locked",
+      badgeStyle: {
+        color: "var(--volt)",
+        bg: "var(--volt-dim)",
+        border: "var(--volt-border)",
+      },
+      color: "#c6f600",
+      amount: supply.poolLocked,
+      pct: poolPct,
+      addressLabel: truncateAddress(poolManagerAddress),
+      href: `${EXPLORER_ADDRESS_BASE}/${poolManagerAddress}`,
+    },
+    {
+      key: "burned",
+      label: "Burned Forever",
+      badge: "0xdead",
+      badgeStyle: {
+        color: "var(--warn)",
+        bg: "var(--warn-dim)",
+        border: "rgba(251, 191, 36, 0.35)",
+      },
+      color: "#fbbf24",
+      amount: supply.burned,
+      pct: burnedPct,
+      addressLabel: truncateAddress(DEAD_ADDRESS),
+      href: `${EXPLORER_ADDRESS_BASE}/${DEAD_ADDRESS}`,
+    },
+    {
+      key: "creator",
+      label: "Creator Holding",
+      badge: creatorConcentrated ? ">10% Creator Share" : "Creator Wallet",
+      badgeStyle: creatorConcentrated
+        ? {
+            color: "var(--warn)",
+            bg: "var(--warn-dim)",
+            border: "rgba(251, 191, 36, 0.45)",
+          }
+        : {
+            color: "var(--info)",
+            bg: "var(--info-dim)",
+            border: "rgba(96, 165, 250, 0.35)",
+          },
+      color: creatorConcentrated ? "#fb7185" : "#60a5fa",
+      amount: supply.creatorHolding,
+      pct: creatorPct,
+      addressLabel: truncateAddress(creatorAddress),
+      href: `${EXPLORER_ADDRESS_BASE}/${creatorAddress}`,
+    },
+    {
+      key: "circulating",
+      label: "Circulating Holders",
+      badge: "Open Float",
+      badgeStyle: {
+        color: "var(--up)",
+        bg: "var(--up-dim)",
+        border: "rgba(52, 211, 153, 0.35)",
+      },
+      color: "#34d399",
+      amount: supply.circulating,
+      pct: circulatingPct,
+      addressLabel: "All Holders",
+      href: `${EXPLORER_TOKEN_BASE}/${tokenAddress}`,
+    },
+  ] as const;
+
+  const radius = 66;
+  const circumference = 2 * Math.PI * radius;
+  const nonZeroCount = rows.filter((r) => r.pct > 0).length;
+  let offsetAcc = 0;
+
+  return (
+    <div style={{ display: "grid", gap: "18px" }}>
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: "24px",
+          alignItems: "center",
+        }}
+      >
+        {/* SVG Supply Distribution Donut */}
+        <div style={{ flex: "0 0 196px", marginInline: "auto", display: "grid", justifyItems: "center", gap: "10px" }}>
+          <div style={{ position: "relative", width: "176px", height: "176px" }}>
+            <svg viewBox="0 0 176 176" width={176} height={176} aria-label={`${symbol} supply distribution chart`}>
+              <circle
+                cx={88}
+                cy={88}
+                r={radius}
+                fill="none"
+                stroke="rgba(255, 255, 255, 0.06)"
+                strokeWidth={18}
+              />
+              <g transform="rotate(-90 88 88)">
+                {rows.map((seg) => {
+                  if (seg.pct <= 0) return null;
+                  const rawLen = (seg.pct / 100) * circumference;
+                  const gap = nonZeroCount > 1 ? 2.5 : 0;
+                  const visibleLen = Math.max(2, rawLen - gap);
+                  const dashOffset = -offsetAcc;
+                  offsetAcc += rawLen;
+                  return (
+                    <circle
+                      key={seg.key}
+                      cx={88}
+                      cy={88}
+                      r={radius}
+                      fill="none"
+                      stroke={seg.color}
+                      strokeWidth={18}
+                      strokeDasharray={`${visibleLen} ${circumference - visibleLen}`}
+                      strokeDashoffset={dashOffset}
+                      strokeLinecap="butt"
+                    />
+                  );
+                })}
+              </g>
+            </svg>
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                display: "grid",
+                placeContent: "center",
+                textAlign: "center",
+                gap: "2px",
+                pointerEvents: "none",
+              }}
+            >
+              <span className="mono" style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "0.08em" }}>
+                FIXED SUPPLY
+              </span>
+              <span className="kpi-value" style={{ fontSize: "20px", color: "var(--text)" }}>
+                1.00B
+              </span>
+              <span className="mono" style={{ fontSize: "10.5px", color: "var(--volt)", fontWeight: 700 }}>
+                {(poolPct + burnedPct).toFixed(1)}% LOCKED/DEAD
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={refreshing}
+            className="btn-subtle mono"
+            style={{ padding: "4px 10px", fontSize: "10.5px" }}
+          >
+            {refreshing ? "Refreshing…" : "Refresh On-Chain"}
+          </button>
+        </div>
+
+        {/* 4-Row Breakdown Table */}
+        <div style={{ flex: "1 1 380px", overflowX: "auto", minWidth: 0 }}>
+          <table className="table-luxury">
+            <thead>
+              <tr>
+                <th>BUCKET</th>
+                <th style={{ textAlign: "right" }}>TOKENS ({symbol})</th>
+                <th style={{ textAlign: "right" }}>% OF 1B</th>
+                <th style={{ textAlign: "right" }}>EXPLORER</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.key}>
+                  <td>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <span
+                        style={{
+                          width: "9px",
+                          height: "9px",
+                          borderRadius: "999px",
+                          background: r.color,
+                          boxShadow: `0 0 8px ${r.color}`,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span style={{ fontWeight: 600, color: "var(--text)", whiteSpace: "nowrap" }}>
+                        {r.label}
+                      </span>
+                      <span
+                        className="mono"
+                        style={{
+                          padding: "2px 7px",
+                          borderRadius: "999px",
+                          fontSize: "10px",
+                          fontWeight: 700,
+                          color: r.badgeStyle.color,
+                          background: r.badgeStyle.bg,
+                          border: `1px solid ${r.badgeStyle.border}`,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {r.badge}
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    className="mono num"
+                    title={`${formatWholeTokens(r.amount)} ${symbol}`}
+                    style={{ textAlign: "right", fontWeight: 600, color: "var(--text)", whiteSpace: "nowrap" }}
+                  >
+                    {formatWholeTokens(r.amount)}
+                  </td>
+                  <td
+                    className="mono num"
+                    style={{
+                      textAlign: "right",
+                      fontWeight: 700,
+                      color: r.key === "creator" && creatorConcentrated ? "var(--warn)" : "var(--text-secondary)",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {r.pct.toFixed(2)}%
+                  </td>
+                  <td className="mono" style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    <a
+                      href={r.href}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ color: "var(--volt)", fontSize: "11.5px", fontWeight: 600 }}
+                    >
+                      {r.addressLabel} ↗
+                    </a>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
@@ -855,8 +1744,8 @@ function KpiCell({
 }: {
   readonly label: string;
   readonly value: string;
-  readonly sub?: string;
-  readonly accent?: "volt" | "warn";
+  readonly sub?: string | undefined;
+  readonly accent?: "volt" | "warn" | undefined;
 }): JSX.Element {
   const color =
     accent === "volt" ? "var(--volt)" : accent === "warn" ? "var(--warn)" : "var(--text)";
@@ -865,11 +1754,11 @@ function KpiCell({
       <span style={{ fontSize: "11px", color: "var(--text-dim)", whiteSpace: "nowrap" }}>
         {label}
       </span>
-      <span className="kpi-value" style={{ fontSize: "17px", color, whiteSpace: "nowrap" }}>
+      <span className="kpi-value" style={{ fontSize: "16.5px", color, whiteSpace: "nowrap" }}>
         {value}
       </span>
       {sub && (
-        <span className="mono" style={{ fontSize: "10.5px", color: "var(--text-dim)" }}>
+        <span className="mono num" style={{ fontSize: "10.5px", color: "var(--text-dim)", whiteSpace: "nowrap" }}>
           {sub}
         </span>
       )}

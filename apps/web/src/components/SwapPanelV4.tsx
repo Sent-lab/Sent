@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
-import { createPublicClient, formatUnits, http, parseUnits } from "viem";
+import { createPublicClient, erc20Abi, formatUnits, http, parseUnits } from "viem";
 import {
   ELYSIUM_MAINNET_RPC,
   ELYSIUM_TESTNET_CHAIN_ID,
@@ -12,27 +12,57 @@ import {
 } from "@sent/config";
 import { sentRouterAbi } from "@sent/contracts";
 import { buildApproveIntent, buildSwapIntent, type TransactionIntent } from "@sent/sdk";
-import type { AppConfig, MarketView } from "../lib/api.ts";
+import {
+  formatUsdCompact,
+  resolveUsdPrice,
+  type AppConfig,
+  type MarketView,
+  type PriceSnapshot,
+} from "../lib/api.ts";
+import { useWallet } from "../lib/wallet.ts";
 import { ReviewCalldataModal } from "./ReviewCalldataModal.tsx";
 
 interface Props {
   readonly market: MarketView;
   readonly config: AppConfig;
+  readonly prices?: PriceSnapshot | undefined;
 }
 
 const SLIPPAGE_PRESETS = [100, 300, 500] as const;
 const HYPE_BUY_PRESETS = ["0.1", "0.5", "1", "5"] as const;
 const STABLE_BUY_PRESETS = ["25", "100", "500", "1000"] as const;
-const SELL_TOKEN_PRESETS = ["10000", "100000", "1000000", "10000000"] as const;
+const SELL_PCT_PRESETS = [25, 50, 75, 100] as const;
+const NATIVE_HYPE_GAS_BUFFER = 10_000_000_000_000_000n; // 0.01 HYPE
 
-function formatTokenShort(raw: string): string {
-  const n = Number(raw);
-  if (n >= 1_000_000) return `${n / 1_000_000}M`;
-  if (n >= 1_000) return `${n / 1_000}K`;
-  return raw;
+function formatBalanceCompact(raw: bigint, decimals: number): string {
+  if (raw <= 0n) return "0";
+  const num = Number(formatUnits(raw, decimals));
+  if (!Number.isFinite(num) || num <= 0) return "0";
+  if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(2)}B`;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+  if (num >= 100_000) return `${(num / 1_000).toFixed(2)}K`;
+  if (num < 0.0001) return "<0.0001";
+  return num.toLocaleString("en-US", {
+    minimumFractionDigits: num < 1 ? 4 : 0,
+    maximumFractionDigits: 4,
+  });
 }
 
-export function SwapPanelV4({ market, config }: Props): JSX.Element {
+/** Floor-truncates a BigInt balance into an input string so 100% / MAX never rounds above actual balance. */
+function formatBigIntForInput(raw: bigint, decimals: number, maxFrac = 6): string {
+  if (raw <= 0n) return "0";
+  const full = formatUnits(raw, decimals);
+  const [whole = "0", frac = ""] = full.split(".");
+  if (!frac) return whole;
+  const keep = Math.min(decimals, maxFrac);
+  const clipped = frac.slice(0, keep).replace(/0+$/, "");
+  if (clipped.length > 0) return `${whole}.${clipped}`;
+  if (whole !== "0") return whole;
+  return full.replace(/0+$/, "");
+}
+
+export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
+  const wallet = useWallet();
   const quoteAsset = useMemo(() => findCuratedAsset(market.quote), [market.quote]);
   const isStableQuote =
     quoteAsset?.kind === "stable" ||
@@ -51,12 +81,18 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
   const [intent, setIntent] = useState<TransactionIntent | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Live connected wallet balances (quote + token)
+  const [quoteBalance, setQuoteBalance] = useState<bigint | null>(null);
+  const [tokenBalance, setTokenBalance] = useState<bigint | null>(null);
+  const [balanceTick, setBalanceTick] = useState<number>(0);
+
   const isBuy = side === "BUY";
   const inSymbol = isBuy ? market.quoteSymbol : market.symbol;
   const outSymbol = isBuy ? market.symbol : market.quoteSymbol;
   const inDecimals = isBuy ? market.quoteDecimals : 18;
   const outDecimals = isBuy ? 18 : market.quoteDecimals;
-  const isNativeIn = isBuy && market.quote.toLowerCase() === NATIVE_HYPE_ADDRESS;
+  const isNativeQuote = market.quote.toLowerCase() === NATIVE_HYPE_ADDRESS;
+  const isNativeIn = isBuy && isNativeQuote;
   const zeroForOne = isBuy ? !market.tokenIs0 : market.tokenIs0;
 
   const poolKey = useMemo(
@@ -69,6 +105,54 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
     }),
     [market.tokenIs0, market.token, market.quote, quoteAsset?.tickSpacing, config.contracts.hook],
   );
+
+  // Fetch connected wallet quote + token balances on mount, every 10s, and after confirmed swap
+  useEffect(() => {
+    const account = wallet.address;
+    if (!account) {
+      setQuoteBalance(null);
+      setTokenBalance(null);
+      return;
+    }
+
+    const rpcUrl = config.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
+    const client = createPublicClient({ transport: http(rpcUrl) });
+    let alive = true;
+
+    const fetchBalances = async () => {
+      try {
+        const [qBal, tBal] = await Promise.all([
+          isNativeQuote
+            ? client.getBalance({ address: account })
+            : client.readContract({
+                address: market.quote,
+                abi: erc20Abi,
+                functionName: "balanceOf",
+                args: [account],
+              }),
+          client.readContract({
+            address: market.token,
+            abi: erc20Abi,
+            functionName: "balanceOf",
+            args: [account],
+          }),
+        ]);
+        if (alive) {
+          setQuoteBalance(qBal);
+          setTokenBalance(tBal);
+        }
+      } catch {
+        // Keep last known balances on transient RPC failure
+      }
+    };
+
+    void fetchBalances();
+    const timer = setInterval(() => void fetchBalances(), 10_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [wallet.address, market.quote, market.token, isNativeQuote, config.chainId, balanceTick]);
 
   const parsedRawIn = useMemo<bigint>(() => {
     const trimmed = amount.trim();
@@ -151,6 +235,64 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
       ? `${Number(formatUnits(minOut, outDecimals)).toLocaleString("en-US", { maximumFractionDigits: outDecimals === 18 && isBuy ? 2 : 6 })} ${outSymbol}`
       : `— ${outSymbol}`;
 
+  // Live $USD estimates for input & output amounts
+  const quoteUsd = useMemo(
+    () => resolveUsdPrice(prices, market.quote, market.quoteSymbol),
+    [prices, market.quote, market.quoteSymbol],
+  );
+
+  const inputUsdDisplay = useMemo(() => {
+    if (quoteUsd === null || parsedRawIn <= 0n) return null;
+    if (isBuy) {
+      const q = Number(formatUnits(parsedRawIn, market.quoteDecimals));
+      return formatUsdCompact(q * quoteUsd);
+    }
+    if (!Number.isFinite(market.priceQuote) || market.priceQuote <= 0) return null;
+    const t = Number(formatUnits(parsedRawIn, 18));
+    return formatUsdCompact(t * market.priceQuote * quoteUsd);
+  }, [quoteUsd, parsedRawIn, isBuy, market.quoteDecimals, market.priceQuote]);
+
+  const outputUsdDisplay = useMemo(() => {
+    if (quoteUsd === null || quoting || quotedOut === null || quotedOut <= 0n) return null;
+    if (isBuy) {
+      if (!Number.isFinite(market.priceQuote) || market.priceQuote <= 0) return null;
+      const t = Number(formatUnits(quotedOut, 18));
+      return formatUsdCompact(t * market.priceQuote * quoteUsd);
+    }
+    const q = Number(formatUnits(quotedOut, market.quoteDecimals));
+    return formatUsdCompact(q * quoteUsd);
+  }, [quoteUsd, quoting, quotedOut, isBuy, market.quoteDecimals, market.priceQuote]);
+
+  // Live Price Impact % comparing effective quoteExactIn execution price vs spot priceQuote
+  const priceImpactPct = useMemo<number | null>(() => {
+    if (quoting || quotedOut === null || quotedOut <= 0n || parsedRawIn <= 0n) return null;
+    const spotPrice = market.priceQuote;
+    if (!Number.isFinite(spotPrice) || spotPrice <= 0) return null;
+    if (isBuy) {
+      const quoteIn = Number(formatUnits(parsedRawIn, market.quoteDecimals));
+      const tokensOut = Number(formatUnits(quotedOut, 18));
+      if (tokensOut <= 0) return null;
+      const effPrice = quoteIn / tokensOut;
+      const impact = ((effPrice - spotPrice) / spotPrice) * 100;
+      return Number.isFinite(impact) ? Math.max(0, impact) : null;
+    }
+    const tokensIn = Number(formatUnits(parsedRawIn, 18));
+    const quoteOut = Number(formatUnits(quotedOut, market.quoteDecimals));
+    if (tokensIn <= 0) return null;
+    const effPrice = quoteOut / tokensIn;
+    const impact = ((spotPrice - effPrice) / spotPrice) * 100;
+    return Number.isFinite(impact) ? Math.max(0, impact) : null;
+  }, [quoting, quotedOut, parsedRawIn, market.priceQuote, market.quoteDecimals, isBuy]);
+
+  const priceImpactColor =
+    priceImpactPct === null
+      ? "var(--text-dim)"
+      : priceImpactPct > 5
+        ? "var(--down)"
+        : priceImpactPct >= 2
+          ? "var(--warn)"
+          : "var(--text-secondary)";
+
   // Derive live effective fee rates from quoteExactIn (captures active Anti-Sniper fees on BUY)
   const grossQuoteForFee =
     quotedOut !== null && quotedProtocolFee !== null && quotedVaultFee !== null
@@ -174,6 +316,28 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
   const protocolFeePct = baseProtocolPctNum.toFixed(2);
   const canSwap = !quoting && minOut !== null && parsedRawIn > 0n;
 
+  const activeBalance = isBuy ? quoteBalance : tokenBalance;
+  const maxBuyableQuote =
+    quoteBalance !== null
+      ? isNativeQuote
+        ? quoteBalance > NATIVE_HYPE_GAS_BUFFER
+          ? quoteBalance - NATIVE_HYPE_GAS_BUFFER
+          : 0n
+        : quoteBalance
+      : 0n;
+  const hasSellBalance = Boolean(wallet.address) && tokenBalance !== null && tokenBalance > 0n;
+
+  const handleApplyMaxBuy = () => {
+    if (!wallet.address || maxBuyableQuote <= 0n) return;
+    setAmount(formatBigIntForInput(maxBuyableQuote, market.quoteDecimals, isStableQuote ? 2 : 6));
+  };
+
+  const handleApplySellPct = (pct: number) => {
+    if (!hasSellBalance || tokenBalance === null) return;
+    const slice = pct === 100 ? tokenBalance : (tokenBalance * BigInt(pct)) / 100n;
+    setAmount(formatBigIntForInput(slice, 18, 6));
+  };
+
   const handleSwitchSide = (next: "BUY" | "SELL") => {
     setSide(next);
     setError(null);
@@ -183,6 +347,8 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
     setQuoteError(false);
     if (next === "BUY") {
       setAmount(isStableQuote ? "100" : "1");
+    } else if (wallet.address && tokenBalance !== null && tokenBalance > 0n) {
+      setAmount(formatBigIntForInput((tokenBalance * 50n) / 100n, 18, 6));
     } else {
       setAmount("100000");
     }
@@ -363,11 +529,63 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
 
       {/* Amount Input Box */}
       <div style={{ display: "grid", gap: "8px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px" }}>
-          <span style={{ color: "var(--text-dim)", fontWeight: 600 }}>You Pay</span>
-          <span className="mono" style={{ color: "var(--text-secondary)", fontSize: "11.5px" }}>
-            {inSymbol} {isNativeIn ? "· Native" : "· ERC-20"}
-          </span>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "8px",
+            fontSize: "12px",
+            flexWrap: "wrap",
+          }}
+        >
+          <div style={{ display: "inline-flex", alignItems: "center", gap: "7px" }}>
+            <span style={{ color: "var(--text-dim)", fontWeight: 600 }}>You Pay</span>
+            {inputUsdDisplay && (
+              <span className="mono num" style={{ color: "var(--text-secondary)", fontSize: "11px" }}>
+                ≈ {inputUsdDisplay}
+              </span>
+            )}
+          </div>
+
+          {wallet.address ? (
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+              <span className="mono num" style={{ color: "var(--text-secondary)", fontSize: "11.5px" }}>
+                Balance:{" "}
+                <strong style={{ color: "var(--text)" }}>
+                  {activeBalance !== null ? formatBalanceCompact(activeBalance, inDecimals) : "…"}
+                </strong>{" "}
+                {inSymbol}
+              </span>
+              {isBuy && (
+                <button
+                  type="button"
+                  onClick={handleApplyMaxBuy}
+                  disabled={maxBuyableQuote <= 0n}
+                  title={isNativeQuote ? "Use max HYPE balance (reserves 0.01 HYPE for gas)" : `Use full ${inSymbol} balance`}
+                  className="mono"
+                  style={{
+                    padding: "2px 6px",
+                    borderRadius: "5px",
+                    fontSize: "10px",
+                    fontWeight: 800,
+                    letterSpacing: "0.04em",
+                    border: "1px solid var(--volt-border)",
+                    background: "var(--volt-dim)",
+                    color: "var(--volt)",
+                    opacity: maxBuyableQuote <= 0n ? 0.4 : 1,
+                    cursor: maxBuyableQuote <= 0n ? "not-allowed" : "pointer",
+                  }}
+                >
+                  MAX
+                </button>
+              )}
+            </div>
+          ) : (
+            <span className="mono" style={{ color: "var(--text-dim)", fontSize: "11px" }}>
+              {inSymbol} {isNativeIn ? "· Native" : "· ERC-20"}
+            </span>
+          )}
         </div>
 
         <div style={{ position: "relative" }}>
@@ -421,13 +639,25 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
                   </button>
                 );
               })
-            : SELL_TOKEN_PRESETS.map((preset) => {
-                const active = amount.trim() === preset;
+            : SELL_PCT_PRESETS.map((pct) => {
+                const expectedInput =
+                  hasSellBalance && tokenBalance !== null
+                    ? formatBigIntForInput(pct === 100 ? tokenBalance : (tokenBalance * BigInt(pct)) / 100n, 18, 6)
+                    : null;
+                const active = expectedInput !== null && amount.trim() === expectedInput;
                 return (
                   <button
-                    key={preset}
+                    key={pct}
                     type="button"
-                    onClick={() => setAmount(preset)}
+                    disabled={!hasSellBalance}
+                    onClick={() => handleApplySellPct(pct)}
+                    title={
+                      !wallet.address
+                        ? "Connect wallet to sell by balance %"
+                        : !hasSellBalance
+                          ? `No $${market.symbol} balance in connected wallet`
+                          : `Fill ${pct}% of your $${market.symbol} balance`
+                    }
                     className="btn-subtle mono num"
                     style={{
                       padding: "6px 4px",
@@ -435,9 +665,11 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
                       borderColor: active ? "rgba(251, 113, 133, 0.45)" : undefined,
                       background: active ? "var(--down-dim)" : undefined,
                       color: active ? "var(--down)" : undefined,
+                      opacity: hasSellBalance ? 1 : 0.42,
+                      cursor: hasSellBalance ? "pointer" : "not-allowed",
                     }}
                   >
-                    {formatTokenShort(preset)}
+                    {pct}%
                   </button>
                 );
               })}
@@ -456,17 +688,43 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
           fontSize: "12px",
         }}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px" }}>
           <span style={{ color: "var(--text-dim)" }}>Est. Receive</span>
-          <span className="mono num" style={{ fontWeight: 700, fontSize: "13px", color: isBuy ? "var(--volt)" : "var(--text)" }}>
-            {quoting ? "Quoting V4…" : formattedQuoteOut}
-          </span>
+          <div style={{ display: "grid", justifyItems: "end", gap: "1px" }}>
+            <span className="mono num" style={{ fontWeight: 700, fontSize: "13px", color: isBuy ? "var(--volt)" : "var(--text)" }}>
+              {quoting ? "Quoting V4…" : formattedQuoteOut}
+            </span>
+            {outputUsdDisplay && !quoting && (
+              <span className="mono num" style={{ fontSize: "10.5px", color: "var(--text-dim)" }}>
+                ≈ {outputUsdDisplay}
+              </span>
+            )}
+          </div>
         </div>
 
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
           <span style={{ color: "var(--text-dim)" }}>Min Received ({(slippageBps / 100).toFixed(0)}% slip)</span>
           <span className="mono num" style={{ color: "var(--text-secondary)", fontWeight: 600 }}>
             {quoting ? "…" : formattedMinOut}
+          </span>
+        </div>
+
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+          <span style={{ color: "var(--text-dim)" }}>Price Impact</span>
+          <span
+            className="mono num"
+            style={{
+              color: priceImpactColor,
+              fontWeight: priceImpactPct !== null && priceImpactPct >= 2 ? 700 : 500,
+            }}
+          >
+            {quoting
+              ? "…"
+              : priceImpactPct === null
+                ? "—"
+                : priceImpactPct < 0.01
+                  ? "< 0.01%"
+                  : `${priceImpactPct.toFixed(2)}%`}
           </span>
         </div>
 
@@ -601,7 +859,14 @@ export function SwapPanelV4({ market, config }: Props): JSX.Element {
         )}
       </div>
 
-      <ReviewCalldataModal intent={intent} onClose={() => setIntent(null)} />
+      <ReviewCalldataModal
+        intent={intent}
+        onClose={() => setIntent(null)}
+        onSuccess={() => {
+          setBalanceTick((n) => n + 1);
+          setQuoteAttempt((n) => n + 1);
+        }}
+      />
     </section>
   );
 }

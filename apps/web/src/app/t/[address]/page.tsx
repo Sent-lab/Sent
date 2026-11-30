@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { cache } from "react";
 import type { JSX } from "react";
-import { getCandles, getConfig, getMarket, getSwaps } from "../../../lib/api.ts";
+import { getCandles, getConfig, getMarket, getPrices, getSwaps, getVaultEvents } from "../../../lib/api.ts";
 import { TerminalWorkspace } from "../../../components/TerminalWorkspace.tsx";
 
 export const dynamic = "force-dynamic";
@@ -51,9 +51,11 @@ export default async function TokenTerminalPage({
     );
   }
 
-  const [swaps, candles] = await Promise.all([
+  const [swaps, candles, vaultEvents, prices] = await Promise.all([
     getSwaps(market.poolId, 50),
     getCandles(market.poolId, 300, 200),
+    getVaultEvents(market.poolId, 60),
+    getPrices(),
   ]);
 
   return (
@@ -64,6 +66,8 @@ export default async function TokenTerminalPage({
         market={market}
         initialSwaps={swaps}
         initialCandles={candles}
+        initialVaultEvents={vaultEvents}
+        prices={prices}
       />
     </div>
   );
