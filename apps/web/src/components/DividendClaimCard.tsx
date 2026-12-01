@@ -1,15 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
-import { createPublicClient, formatUnits, http } from "viem";
+import { createPublicClient, erc20Abi, formatUnits, http } from "viem";
 import {
   ELYSIUM_MAINNET_RPC,
   ELYSIUM_TESTNET_CHAIN_ID,
   ELYSIUM_TESTNET_RPC,
   findCuratedAsset,
 } from "@sent/config";
-import { sentVaultAbi } from "@sent/contracts";
+import {
+  sentFactoryAbi,
+  sentHookAbi,
+  sentRouterAbi,
+  sentVaultAbi,
+} from "@sent/contracts";
 import {
   buildClaimCreatorFeesIntent,
   buildClaimDividendsIntent,
@@ -27,24 +32,55 @@ interface Props {
   readonly config: AppConfig;
 }
 
+const VAULT_MAGNITUDE = 10n ** 18n;
+const FLUSH_SLIPPAGE_BPS = 300n; // 3% MEV slippage protection
+
+function applySlippageGuard(quotedOut: bigint): bigint {
+  if (quotedOut <= 0n) return 0n;
+  const guarded = (quotedOut * (10_000n - FLUSH_SLIPPAGE_BPS)) / 10_000n;
+  return guarded > 0n ? guarded : 1n;
+}
+
 /** Pure BigInt string-slicing formatter: preserves full precision and never renders non-zero dust as 0.000000. */
-function formatPreciseBalance(amount: bigint, decimals: number, symbol: string): string {
-  if (amount === 0n) return `0.000000 ${symbol}`;
+function formatPreciseBalance(amount: bigint, decimals: number, symbol: string, fracDigits = 6): string {
+  const zeroFrac = "0".repeat(fracDigits);
+  if (amount === 0n) return `0.${zeroFrac} ${symbol}`;
   const raw = formatUnits(amount, decimals);
   const [whole = "0", frac = ""] = raw.split(".");
-  const sixFrac = frac.padEnd(6, "0").slice(0, 6);
-  if (whole === "0" && sixFrac === "000000") {
-    return `< 0.000001 ${symbol}`;
+  const slicedFrac = frac.padEnd(fracDigits, "0").slice(0, fracDigits);
+  if (whole === "0" && slicedFrac === zeroFrac) {
+    return `< 0.${"0".repeat(Math.max(0, fracDigits - 1))}1 ${symbol}`;
   }
   const groupedWhole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${groupedWhole}.${sixFrac} ${symbol}`;
+  return `${groupedWhole}.${slicedFrac} ${symbol}`;
+}
+
+function formatCountdown(seconds: number): string {
+  if (seconds <= 0) return "0m 00s";
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${m}m ${String(s).padStart(2, "0")}s`;
 }
 
 export function DividendClaimCard({ market, config }: Props): JSX.Element | null {
   const wallet = useWallet();
   const [pendingDiv, setPendingDiv] = useState<bigint>(0n);
+  const [divSnapshotMs, setDivSnapshotMs] = useState<number>(0);
+  const [holderBalance, setHolderBalance] = useState<bigint>(0n);
   const [claimableCreator, setClaimableCreator] = useState<bigint>(0n);
+
+  const [pendingHookFees, setPendingHookFees] = useState<bigint>(0n);
+  const [pendingBuffer, setPendingBuffer] = useState<bigint>(0n);
+  const [periodFinish, setPeriodFinish] = useState<number>(0);
+  const [rewardRateScaled, setRewardRateScaled] = useState<bigint>(0n);
+  const [eligibleSupply, setEligibleSupply] = useState<bigint>(0n);
+  const [unallocatedDividends, setUnallocatedDividends] = useState<bigint>(0n);
+  const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
+
   const [intent, setIntent] = useState<TransactionIntent | null>(null);
+  const [quotingFlush, setQuotingFlush] = useState(false);
+  const [flushError, setFlushError] = useState<string | null>(null);
+
   const currentTaxPct = market.creatorFeePips / 10_000;
   const [lowerTaxInput, setLowerTaxInput] = useState<string>(() =>
     Math.max(0, Number((currentTaxPct - 1).toFixed(2))).toString(),
@@ -54,37 +90,106 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
   const rewardMeta = findCuratedAsset(market.rewardToken);
   const rewardDec = rewardMeta?.decimals ?? market.quoteDecimals;
 
+  const rpcUrl =
+    config.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
+  const client = useMemo(() => createPublicClient({ transport: http(rpcUrl) }), [rpcUrl]);
+
+  // 1-second UI tick for active 1h stream countdown & live interpolated holder accrual
   useEffect(() => {
-    if (!market.vault || !wallet.address) {
+    const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1_000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Poll on-chain vault telemetry (always) + connected wallet claims (when connected)
+  useEffect(() => {
+    if (!market.vault) {
       setPendingDiv(0n);
       setClaimableCreator(0n);
+      setHolderBalance(0n);
       return;
     }
-    const rpcUrl = config.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
-    const client = createPublicClient({ transport: http(rpcUrl) });
     const vaultAddress = market.vault;
+    const hookAddress = config.contracts.hook;
     const account = wallet.address;
     let alive = true;
 
     const refresh = async () => {
       try {
-        const [div, creatorAmt] = await Promise.all([
+        const [hookFees, buf, pFinish, rateScaled, eligSupply, unalloc] = await Promise.all([
+          hookAddress
+            ? client.readContract({
+                address: hookAddress,
+                abi: sentHookAbi,
+                functionName: "pendingVaultFees",
+                args: [market.poolId],
+              })
+            : Promise.resolve(0n),
           client.readContract({
             address: vaultAddress,
             abi: sentVaultAbi,
-            functionName: "pendingDividends",
-            args: [account],
+            functionName: "pendingQuoteBuffer",
           }),
           client.readContract({
             address: vaultAddress,
             abi: sentVaultAbi,
-            functionName: "claimableCreator",
-            args: [account],
+            functionName: "periodFinish",
+          }),
+          client.readContract({
+            address: vaultAddress,
+            abi: sentVaultAbi,
+            functionName: "rewardRateScaled",
+          }),
+          client.readContract({
+            address: vaultAddress,
+            abi: sentVaultAbi,
+            functionName: "eligibleSupply",
+          }),
+          client.readContract({
+            address: vaultAddress,
+            abi: sentVaultAbi,
+            functionName: "unallocatedDividends",
           }),
         ]);
-        if (alive) {
-          setPendingDiv(div);
-          setClaimableCreator(creatorAmt);
+
+        if (!alive) return;
+        setPendingHookFees(hookFees);
+        setPendingBuffer(buf);
+        setPeriodFinish(Number(pFinish));
+        setRewardRateScaled(rateScaled);
+        setEligibleSupply(eligSupply);
+        setUnallocatedDividends(unalloc);
+
+        if (account) {
+          const [div, creatorAmt, bal] = await Promise.all([
+            client.readContract({
+              address: vaultAddress,
+              abi: sentVaultAbi,
+              functionName: "pendingDividends",
+              args: [account],
+            }),
+            client.readContract({
+              address: vaultAddress,
+              abi: sentVaultAbi,
+              functionName: "claimableCreator",
+              args: [account],
+            }),
+            client.readContract({
+              address: market.token,
+              abi: erc20Abi,
+              functionName: "balanceOf",
+              args: [account],
+            }),
+          ]);
+          if (alive) {
+            setPendingDiv(div);
+            setDivSnapshotMs(Date.now());
+            setClaimableCreator(creatorAmt);
+            setHolderBalance(bal);
+          }
+        } else {
+          setPendingDiv(0n);
+          setClaimableCreator(0n);
+          setHolderBalance(0n);
         }
       } catch {
         // Ignore transient RPC read errors
@@ -97,7 +202,7 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
       alive = false;
       clearInterval(timer);
     };
-  }, [market.vault, wallet.address, config.chainId]);
+  }, [market.vault, market.poolId, market.token, wallet.address, config.contracts.hook, client]);
 
   if (!market.vault) return null;
 
@@ -107,27 +212,180 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
     market.buybackBurnBps > 0 ||
     (market.holderBps > 0 && market.rewardToken.toLowerCase() !== market.quote.toLowerCase());
   const canFlush = isCreator || !needsSwap;
-  const canLowerTax = isCreator && Boolean(config.contracts.hook) && !market.feeLocked && market.creatorFeePips > 0;
+  const canLowerTax =
+    isCreator && Boolean(config.contracts.hook) && !market.feeLocked && market.creatorFeePips > 0;
 
-  const divFormatted = formatPreciseBalance(pendingDiv, rewardDec, market.rewardSymbol);
-  const creatorFormatted = formatPreciseBalance(claimableCreator, market.quoteDecimals, market.quoteSymbol);
+  const pendingTotal = pendingHookFees + pendingBuffer;
+  const canActivateUnalloc = unallocatedDividends > 0n && eligibleSupply > 0n;
+  const flushable = pendingTotal > 0n || canActivateUnalloc;
+
+  // Live per-second holder dividend interpolation matching SentVault.rewardPerToken()
+  const streamRemainingSec = Math.max(0, periodFinish - nowSec);
+  const livePendingDiv = (() => {
+    if (
+      !wallet.address ||
+      holderBalance === 0n ||
+      eligibleSupply === 0n ||
+      rewardRateScaled === 0n ||
+      divSnapshotMs === 0 ||
+      periodFinish === 0
+    ) {
+      return pendingDiv;
+    }
+    const snapSec = Math.floor(divSnapshotMs / 1000);
+    const effectiveNow = Math.min(nowSec, periodFinish);
+    if (effectiveNow <= snapSec) return pendingDiv;
+    const dt = BigInt(effectiveNow - snapSec);
+    const deltaRpt = (dt * rewardRateScaled) / eligibleSupply;
+    return pendingDiv + (holderBalance * deltaRpt) / VAULT_MAGNITUDE;
+  })();
+
+  const streamHourlyReward =
+    streamRemainingSec > 0 && rewardRateScaled > 0n
+      ? (rewardRateScaled * 3600n) / VAULT_MAGNITUDE
+      : 0n;
+
+  const divFormatted = formatPreciseBalance(livePendingDiv, rewardDec, market.rewardSymbol);
+  const creatorFormatted = formatPreciseBalance(
+    claimableCreator,
+    market.quoteDecimals,
+    market.quoteSymbol,
+  );
+  const pendingVaultFormatted = formatPreciseBalance(
+    pendingTotal,
+    market.quoteDecimals,
+    market.quoteSymbol,
+    4,
+  );
 
   const creatorPct = market.creatorBps / 100;
   const burnPct = market.buybackBurnBps / 100;
   const holderPct = market.holderBps / 100;
 
-  const handleFlush = () => {
-    setIntent(
-      buildFlushVaultIntent({
-        chainId: config.chainId,
-        vault: vaultAddress,
-        minBuybackOut: market.buybackBurnBps > 0 ? 1n : 0n,
-        minRewardOut:
-          market.holderBps > 0 && market.rewardToken.toLowerCase() !== market.quote.toLowerCase()
-            ? 1n
-            : 0n,
-      }),
-    );
+  const handleFlush = async () => {
+    setFlushError(null);
+    if (!flushable) return;
+
+    // Pure pass-through vault (no AMM swap): no slippage quote needed
+    if (!needsSwap) {
+      setIntent(
+        buildFlushVaultIntent({
+          chainId: config.chainId,
+          vault: vaultAddress,
+          minBuybackOut: 0n,
+          minRewardOut: 0n,
+        }),
+      );
+      return;
+    }
+
+    if (!config.contracts.router || !config.contracts.hook || !config.contracts.factory) {
+      setFlushError("Router or factory address unavailable for MEV slippage quote.");
+      return;
+    }
+
+    setQuotingFlush(true);
+    try {
+      const [freshHookFees, freshBuf, maxChunk] = await Promise.all([
+        client.readContract({
+          address: config.contracts.hook,
+          abi: sentHookAbi,
+          functionName: "pendingVaultFees",
+          args: [market.poolId],
+        }),
+        client.readContract({
+          address: vaultAddress,
+          abi: sentVaultAbi,
+          functionName: "pendingQuoteBuffer",
+        }),
+        client.readContract({
+          address: config.contracts.factory,
+          abi: sentFactoryAbi,
+          functionName: "maxSwapChunk",
+          args: [market.quote],
+        }),
+      ]);
+
+      const available = freshHookFees + freshBuf;
+      const pulled = maxChunk > 0n && available > maxChunk ? maxChunk : available;
+
+      const creatorAlloc = (pulled * BigInt(market.creatorBps)) / 10_000n;
+      let buybackQuote = (pulled * BigInt(market.buybackBurnBps)) / 10_000n;
+      let holderQuote = pulled - creatorAlloc - buybackQuote;
+      if (market.holderBps === 0 && holderQuote > 0n) {
+        if (market.buybackBurnBps > 0) buybackQuote += holderQuote;
+        holderQuote = 0n;
+      }
+
+      let minBuybackOut = 0n;
+      let minRewardOut = 0n;
+
+      if (buybackQuote > 0n) {
+        const poolKey = await client.readContract({
+          address: config.contracts.hook,
+          abi: sentHookAbi,
+          functionName: "getPoolKey",
+          args: [market.poolId],
+        });
+        const sim = await client.simulateContract({
+          address: config.contracts.router,
+          abi: sentRouterAbi,
+          functionName: "quoteExactIn",
+          args: [poolKey, !market.tokenIs0, buybackQuote],
+        });
+        minBuybackOut = applySlippageGuard(sim.result[0]);
+      }
+
+      if (holderQuote > 0n && market.rewardToken.toLowerCase() !== market.quote.toLowerCase()) {
+        const route = await client.readContract({
+          address: config.contracts.factory,
+          abi: sentFactoryAbi,
+          functionName: "getRewardRoute",
+          args: [market.quote, market.rewardToken],
+        });
+        if (!route.enabled) {
+          setFlushError(
+            `Reward swap route ${market.quoteSymbol} → ${market.rewardSymbol} is not enabled on SentFactory yet.`,
+          );
+          return;
+        }
+        const zfo1 = route.hop1.currency0.toLowerCase() === market.quote.toLowerCase();
+        const sim1 = await client.simulateContract({
+          address: config.contracts.router,
+          abi: sentRouterAbi,
+          functionName: "quoteExactIn",
+          args: [route.hop1, zfo1, holderQuote],
+        });
+        let quotedReward = sim1.result[0];
+        if (route.hasHop2 && quotedReward > 0n) {
+          const mid = zfo1 ? route.hop1.currency1 : route.hop1.currency0;
+          const zfo2 = route.hop2.currency0.toLowerCase() === mid.toLowerCase();
+          const sim2 = await client.simulateContract({
+            address: config.contracts.router,
+            abi: sentRouterAbi,
+            functionName: "quoteExactIn",
+            args: [route.hop2, zfo2, quotedReward],
+          });
+          quotedReward = sim2.result[0];
+        }
+        minRewardOut = applySlippageGuard(quotedReward);
+      }
+
+      setIntent(
+        buildFlushVaultIntent({
+          chainId: config.chainId,
+          vault: vaultAddress,
+          minBuybackOut,
+          minRewardOut,
+        }),
+      );
+    } catch (err: unknown) {
+      setFlushError(
+        err instanceof Error ? err.message : "Failed to quote MEV-protected flush output.",
+      );
+    } finally {
+      setQuotingFlush(false);
+    }
   };
 
   const handleLowerTax = () => {
@@ -174,6 +432,51 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
             {market.rewardSymbol}
           </span>
         )}
+      </div>
+
+      {/* Live On-Chain Vault Telemetry (Pending Fees + Active 1H Stream Countdown) */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+        <div style={telemetryTileStyle}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+            <span className="mono" style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
+              PENDING VAULT FEES
+            </span>
+            {pendingTotal > 0n && (
+              <span
+                className="mono"
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: 700,
+                  color: "var(--volt)",
+                  background: "rgba(198,246,0,0.12)",
+                  padding: "1px 6px",
+                  borderRadius: "999px",
+                }}
+              >
+                READY
+              </span>
+            )}
+          </div>
+          <span className="kpi-value" style={{ fontSize: "13.5px", color: pendingTotal > 0n ? "var(--text)" : "var(--text-dim)" }}>
+            {pendingVaultFormatted}
+          </span>
+        </div>
+
+        <div style={telemetryTileStyle}>
+          <span className="mono" style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
+            1H DIVIDEND STREAM
+          </span>
+          {streamRemainingSec > 0 && streamHourlyReward > 0n ? (
+            <span className="kpi-value" style={{ fontSize: "13.5px", color: "var(--up)" }}>
+              {formatCountdown(streamRemainingSec)} ·{" "}
+              {formatPreciseBalance(streamHourlyReward, rewardDec, market.rewardSymbol, 2)}/h
+            </span>
+          ) : (
+            <span className="kpi-value" style={{ fontSize: "13.5px", color: "var(--text-dim)" }}>
+              {pendingTotal > 0n ? "Awaiting Flush" : "Idle"}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Proportional 3-Color Allocation Bar */}
@@ -259,7 +562,7 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
           </div>
           <button
             type="button"
-            disabled={!wallet.address || pendingDiv === 0n}
+            disabled={!wallet.address || livePendingDiv === 0n}
             onClick={() =>
               setIntent(
                 buildClaimDividendsIntent({
@@ -398,15 +701,28 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
             </div>
           )}
 
+          {flushError && (
+            <span style={{ fontSize: "11.5px", color: "var(--down)", lineHeight: 1.4 }}>{flushError}</span>
+          )}
+
           <div style={{ display: "flex", gap: "8px" }}>
             {canFlush && (
               <button
                 type="button"
-                onClick={handleFlush}
+                disabled={!flushable || quotingFlush}
+                onClick={() => void handleFlush()}
                 className="btn-subtle"
-                style={{ flex: 1, padding: "9px 12px" }}
+                style={{
+                  flex: 1,
+                  padding: "9px 12px",
+                  opacity: !flushable || quotingFlush ? 0.55 : 1,
+                }}
               >
-                Flush Vault Now
+                {quotingFlush
+                  ? "Quoting MEV Guard..."
+                  : flushable
+                    ? "Flush Vault Now"
+                    : "No Pending Fees"}
               </button>
             )}
             {isCreator && config.contracts.hook && !market.feeLocked && (
@@ -440,6 +756,15 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
     </section>
   );
 }
+
+const telemetryTileStyle = {
+  background: "rgba(5, 6, 7, 0.72)",
+  border: "1px solid var(--border)",
+  borderRadius: "10px",
+  padding: "9px 11px",
+  display: "grid",
+  gap: "3px",
+} as const;
 
 const splitTileStyle = {
   background: "rgba(5, 6, 7, 0.6)",
