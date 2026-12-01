@@ -80,6 +80,7 @@ export default async function FlywheelPage(): Promise<JSX.Element> {
     SENT_DEPLOYMENTS[config.chainId] ?? SENT_DEPLOYMENTS[ELYSIUM_MAINNET_CHAIN_ID]!;
   const protocolFeeVault = config.contracts.protocolFeeVault ?? fallbackDep.protocolFeeVault;
   const sentHook = config.contracts.hook ?? fallbackDep.hook;
+  const officialSentToken = fallbackDep.sentToken;
 
   const buybackPct = Math.round(fw.splitBps.buybackBurnSent / 100);
   const marketingPct = Math.round(fw.splitBps.marketing / 100);
@@ -92,6 +93,9 @@ export default async function FlywheelPage(): Promise<JSX.Element> {
   const treasuryVolLabel = ((protocolFeePctNum * treasuryPct) / 100).toFixed(2);
 
   const verifiedContracts: VerifiedContractItem[] = [
+    ...(officialSentToken
+      ? [{ label: "Official $SENT", role: "PROTOCOL TOKEN", address: officialSentToken }]
+      : []),
     ...(protocolFeeVault
       ? [{ label: "ProtocolFeeVault", role: "FEE SPLITTER", address: protocolFeeVault }]
       : []),
@@ -160,10 +164,23 @@ export default async function FlywheelPage(): Promise<JSX.Element> {
             </div>
 
             <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+              {officialSentToken && (
+                <Link
+                  href={`/t/${officialSentToken}`}
+                  className="btn-volt"
+                  style={{ padding: "12px 22px", fontSize: "13px" }}
+                >
+                  Trade Official $SENT →
+                </Link>
+              )}
               <Link href="/explore" className="btn-ghost" style={{ padding: "12px 18px", fontSize: "13px" }}>
                 Explore Markets
               </Link>
-              <Link href="/create" className="btn-volt" style={{ padding: "12px 22px", fontSize: "13px" }}>
+              <Link
+                href="/create"
+                className={officialSentToken ? "btn-ghost" : "btn-volt"}
+                style={{ padding: "12px 22px", fontSize: "13px" }}
+              >
                 Launch a Pool →
               </Link>
             </div>

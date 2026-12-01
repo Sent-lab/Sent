@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ELYSIUM_MAINNET_CHAIN_ID, SENT_DEPLOYMENTS } from "@sent/config";
 import {
   formatUsdCompact,
   resolveUsdPrice,
@@ -42,6 +43,8 @@ export function MarketCard({ market, prices }: MarketCardProps): JSX.Element {
   const meta = parseTokenMetadata(market.metadataUri);
   const initials = tickerInitials(market.symbol);
   const hasStockRewards = market.holderBps > 0;
+  const officialSent = SENT_DEPLOYMENTS[ELYSIUM_MAINNET_CHAIN_ID]?.sentToken?.toLowerCase();
+  const isOfficialSent = Boolean(officialSent && market.token.toLowerCase() === officialSent);
 
   const quoteUsd = resolveUsdPrice(prices, market.quote, market.quoteSymbol);
   const mcapUsd =
@@ -59,6 +62,12 @@ export function MarketCard({ market, prices }: MarketCardProps): JSX.Element {
         padding: "20px",
         color: "var(--text)",
         textDecoration: "none",
+        ...(isOfficialSent
+          ? {
+              borderColor: "var(--volt-border)",
+              boxShadow: "0 0 26px rgba(198, 246, 0, 0.09)",
+            }
+          : {}),
       }}
     >
       {/* Top: Token Photo or Monogram + Symbol / Name + Status Pill & Star */}
@@ -113,16 +122,39 @@ export function MarketCard({ market, prices }: MarketCardProps): JSX.Element {
           <div style={{ minWidth: 0, display: "grid", gap: "2px" }}>
             <div
               style={{
-                fontWeight: 800,
-                fontSize: "16px",
-                letterSpacing: "-0.02em",
-                color: "var(--text)",
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
+                minWidth: 0,
               }}
             >
-              ${market.symbol}
+              <span
+                style={{
+                  fontWeight: 800,
+                  fontSize: "16px",
+                  letterSpacing: "-0.02em",
+                  color: "var(--text)",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                ${market.symbol}
+              </span>
+              {isOfficialSent && (
+                <span
+                  className="pill-volt mono"
+                  style={{
+                    padding: "2px 7px",
+                    fontSize: "9.5px",
+                    fontWeight: 800,
+                    letterSpacing: "0.06em",
+                    flexShrink: 0,
+                  }}
+                >
+                  ✓ OFFICIAL
+                </span>
+              )}
             </div>
             <div
               style={{

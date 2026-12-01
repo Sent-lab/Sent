@@ -6,6 +6,7 @@ import { erc20Abi, formatUnits } from "viem";
 import {
   DEAD_ADDRESS,
   PROTOCOL_CONSTANTS,
+  SENT_DEPLOYMENTS,
   UNISWAP_V4_99901,
   findCuratedAsset,
 } from "@sent/config";
@@ -553,6 +554,9 @@ export function TerminalWorkspace({
       ? ((extraSniperPips / 10_000) * antiSniperRemaining) / liveMarket.earlyBuyFeeWindow
       : 0;
 
+  const officialSent = SENT_DEPLOYMENTS[config.chainId]?.sentToken?.toLowerCase();
+  const isOfficialSent = Boolean(officialSent && market.token.toLowerCase() === officialSent);
+
   const progressPct = Math.max(0, Math.min(100, liveMarket.graduationProgressBps / 100));
   const vaultTaxPct = (liveMarket.creatorFeePips / 10_000).toFixed(2);
   const protocolFeePct = (liveMarket.protocolFeePips / 10_000).toFixed(2);
@@ -681,6 +685,14 @@ export function TerminalWorkspace({
               </div>
 
               <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                {isOfficialSent && (
+                  <span
+                    className="pill-volt mono"
+                    style={{ fontWeight: 800, letterSpacing: "0.05em" }}
+                  >
+                    ✓ OFFICIAL PROTOCOL TOKEN
+                  </span>
+                )}
                 <span className="pill mono">{liveMarket.quoteSymbol} PAIR</span>
                 <span className={liveMarket.graduated ? "pill-up mono" : "pill-volt mono"}>
                   {liveMarket.graduated ? "GRADUATED V4" : `${progressPct.toFixed(1)}% CURVE`}
