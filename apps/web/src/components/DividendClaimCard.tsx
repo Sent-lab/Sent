@@ -28,7 +28,7 @@ interface Props {
   readonly config: AppConfig;
 }
 
-const VAULT_MAGNITUDE = 10n ** 18n;
+const VAULT_MAGNITUDE = 10n ** 30n; // Matches SentVault.MAGNITUDE (1e30)
 const FLUSH_SLIPPAGE_BPS = 300n; // 3% MEV slippage protection
 
 function applySlippageGuard(quotedOut: bigint): bigint {
@@ -461,7 +461,7 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
           {streamRemainingSec > 0 && streamHourlyReward > 0n ? (
             <span className="kpi-value" style={{ fontSize: "13.5px", color: "var(--up)" }}>
               {formatCountdown(streamRemainingSec)} ·{" "}
-              {formatPreciseBalance(streamHourlyReward, rewardDec, market.rewardSymbol, 2)}/h
+              {formatPreciseBalance(streamHourlyReward, rewardDec, market.rewardSymbol, 4)}/h
             </span>
           ) : (
             <span className="kpi-value" style={{ fontSize: "13.5px", color: "var(--text-dim)" }}>
