@@ -55,7 +55,8 @@ function wadToFloat(raw: string): number {
 }
 
 function formatChartNumber(value: number, prefix = ""): string {
-  if (!Number.isFinite(value) || value === 0) return `${prefix}0`;
+  if (!Number.isFinite(value) || value < 0) return "";
+  if (value === 0) return `${prefix}0`;
   const abs = Math.abs(value);
   if (abs >= 1_000_000_000) return `${prefix}${(value / 1_000_000_000).toFixed(2)}B`;
   if (abs >= 1_000_000) return `${prefix}${(value / 1_000_000).toFixed(2)}M`;

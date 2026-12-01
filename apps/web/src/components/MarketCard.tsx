@@ -119,7 +119,7 @@ export function MarketCard({ market, prices }: MarketCardProps): JSX.Element {
             </div>
           )}
 
-          <div style={{ minWidth: 0, display: "grid", gap: "3px" }}>
+          <div style={{ minWidth: 0, display: "grid", gap: "2px" }}>
             <div
               style={{
                 fontWeight: 800,
@@ -135,37 +135,14 @@ export function MarketCard({ market, prices }: MarketCardProps): JSX.Element {
             </div>
             <div
               style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "6px",
-                minWidth: 0,
+                fontSize: "12px",
+                color: "var(--text-dim)",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
               }}
             >
-              <span
-                style={{
-                  fontSize: "12px",
-                  color: "var(--text-dim)",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {market.name}
-              </span>
-              {isOfficialSent && (
-                <span
-                  className="pill-volt mono"
-                  style={{
-                    padding: "1px 6px",
-                    fontSize: "9px",
-                    fontWeight: 800,
-                    letterSpacing: "0.05em",
-                    flexShrink: 0,
-                  }}
-                >
-                  ✓ OFFICIAL
-                </span>
-              )}
+              {market.name}
             </div>
           </div>
         </div>
@@ -305,11 +282,26 @@ export function MarketCard({ market, prices }: MarketCardProps): JSX.Element {
         />
       </div>
 
-      {/* Bottom: Quote Pill + Stock Dividend Pill */}
+      {/* Bottom: Quote Pill + Official Badge + Stock Dividend Pill */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-        <span className="pill mono" style={{ fontSize: "10px", padding: "3px 9px" }}>
-          {market.quoteSymbol}
-        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <span className="pill mono" style={{ fontSize: "10px", padding: "3px 9px" }}>
+            {market.quoteSymbol}
+          </span>
+          {isOfficialSent && (
+            <span
+              className="pill-volt mono"
+              style={{
+                padding: "3px 8px",
+                fontSize: "9.5px",
+                fontWeight: 800,
+                letterSpacing: "0.05em",
+              }}
+            >
+              ✓ OFFICIAL
+            </span>
+          )}
+        </div>
 
         {hasStockRewards ? (
           <span className="pill-stock" style={{ padding: "3px 10px", fontSize: "10px" }}>
