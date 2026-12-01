@@ -8,6 +8,7 @@ import {
   ELYSIUM_TESTNET_CHAIN_ID,
   ELYSIUM_TESTNET_RPC,
   NATIVE_HYPE_ADDRESS,
+  RELAY_BRIDGE_URL,
   findCuratedAsset,
 } from "@sent/config";
 import { sentRouterAbi } from "@sent/contracts";
@@ -81,10 +82,45 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
   const [intent, setIntent] = useState<TransactionIntent | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Live connected wallet balances (quote + token)
+  // Live connected wallet balances, ERC-20 allowances & native HYPE gas balance
+  const [nativeHypeBalance, setNativeHypeBalance] = useState<bigint | null>(null);
   const [quoteBalance, setQuoteBalance] = useState<bigint | null>(null);
   const [tokenBalance, setTokenBalance] = useState<bigint | null>(null);
+  const [quoteAllowance, setQuoteAllowance] = useState<bigint | null>(null);
+  const [tokenAllowance, setTokenAllowance] = useState<bigint | null>(null);
   const [balanceTick, setBalanceTick] = useState<number>(0);
+
+  // Opt-in 1-click Instant Swap mode (skips ReviewCalldataModal when enabled)
+  const [instantSwap, setInstantSwap] = useState<boolean>(false);
+  const [instantStatus, setInstantStatus] = useState<
+    | { readonly state: "signing" }
+    | { readonly state: "pending"; readonly hash: `0x${string}` }
+    | { readonly state: "confirmed"; readonly hash: `0x${string}` }
+    | { readonly state: "reverted"; readonly hash: `0x${string}` }
+    | null
+  >(null);
+
+  useEffect(() => {
+    try {
+      if (typeof window !== "undefined" && window.localStorage.getItem("sent.instantSwap") === "1") {
+        setInstantSwap(true);
+      }
+    } catch {
+      // Ignore restricted storage
+    }
+  }, []);
+
+  const toggleInstantSwap = () => {
+    setInstantSwap((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("sent.instantSwap", next ? "1" : "0");
+      } catch {
+        // Ignore restricted storage
+      }
+      return next;
+    });
+  };
 
   const isBuy = side === "BUY";
   const inSymbol = isBuy ? market.quoteSymbol : market.symbol;
@@ -106,22 +142,27 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
     [market.tokenIs0, market.token, market.quote, quoteAsset?.tickSpacing, config.contracts.hook],
   );
 
-  // Fetch connected wallet quote + token balances on mount, every 10s, and after confirmed swap
+  // Fetch connected wallet balances, gas HYPE, and router allowances on mount, every 10s, and after tx
   useEffect(() => {
     const account = wallet.address;
     if (!account) {
+      setNativeHypeBalance(null);
       setQuoteBalance(null);
       setTokenBalance(null);
+      setQuoteAllowance(null);
+      setTokenAllowance(null);
       return;
     }
 
     const rpcUrl = config.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
     const client = createPublicClient({ transport: http(rpcUrl) });
+    const router = config.contracts.router;
     let alive = true;
 
     const fetchBalances = async () => {
       try {
-        const [qBal, tBal] = await Promise.all([
+        const [hypeBal, qBal, tBal, qAllow, tAllow] = await Promise.all([
+          client.getBalance({ address: account }),
           isNativeQuote
             ? client.getBalance({ address: account })
             : client.readContract({
@@ -136,10 +177,29 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
             functionName: "balanceOf",
             args: [account],
           }),
+          !isNativeQuote && router
+            ? client.readContract({
+                address: market.quote,
+                abi: erc20Abi,
+                functionName: "allowance",
+                args: [account, router],
+              })
+            : Promise.resolve(null),
+          router
+            ? client.readContract({
+                address: market.token,
+                abi: erc20Abi,
+                functionName: "allowance",
+                args: [account, router],
+              })
+            : Promise.resolve(null),
         ]);
         if (alive) {
+          setNativeHypeBalance(hypeBal);
           setQuoteBalance(qBal);
           setTokenBalance(tBal);
+          setQuoteAllowance(qAllow);
+          setTokenAllowance(tAllow);
         }
       } catch {
         // Keep last known balances on transient RPC failure
@@ -152,7 +212,7 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
       alive = false;
       clearInterval(timer);
     };
-  }, [wallet.address, market.quote, market.token, isNativeQuote, config.chainId, balanceTick]);
+  }, [wallet.address, market.quote, market.token, isNativeQuote, config.chainId, config.contracts.router, balanceTick]);
 
   const parsedRawIn = useMemo<bigint>(() => {
     const trimmed = amount.trim();
@@ -314,9 +374,25 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
 
   const vaultTaxPct = liveVaultPctNum.toFixed(2);
   const protocolFeePct = baseProtocolPctNum.toFixed(2);
-  const canSwap = !quoting && minOut !== null && parsedRawIn > 0n;
-
   const activeBalance = isBuy ? quoteBalance : tokenBalance;
+  const activeAllowance = isNativeIn ? null : isBuy ? quoteAllowance : tokenAllowance;
+  const needsApproval =
+    !isNativeIn && parsedRawIn > 0n && (activeAllowance === null || activeAllowance < parsedRawIn);
+  const alreadyApproved =
+    !isNativeIn && parsedRawIn > 0n && activeAllowance !== null && activeAllowance >= parsedRawIn;
+  const insufficientBalance =
+    Boolean(wallet.address) && activeBalance !== null && parsedRawIn > activeBalance;
+  const insufficientGas =
+    Boolean(wallet.address) && nativeHypeBalance !== null && nativeHypeBalance === 0n;
+  const instantBusy = instantStatus?.state === "signing" || instantStatus?.state === "pending";
+  const canSwap =
+    !quoting &&
+    !instantBusy &&
+    minOut !== null &&
+    parsedRawIn > 0n &&
+    !insufficientBalance &&
+    !insufficientGas &&
+    !(Boolean(wallet.address) && needsApproval);
   const maxBuyableQuote =
     quoteBalance !== null
       ? isNativeQuote
@@ -354,8 +430,34 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
     }
   };
 
+  const dispatchIntent = async (nextIntent: TransactionIntent) => {
+    if (!instantSwap || !wallet.address || wallet.wrongChain) {
+      setIntent(nextIntent);
+      return;
+    }
+    setError(null);
+    setInstantStatus({ state: "signing" });
+    try {
+      const hash = await wallet.sendIntent(nextIntent);
+      setInstantStatus({ state: "pending", hash });
+      const receipt = await wallet.waitForReceipt(hash);
+      if (receipt === "reverted") {
+        setInstantStatus({ state: "reverted", hash });
+        setError("Transaction reverted on-chain. Try higher slippage or retry.");
+      } else {
+        setInstantStatus({ state: "confirmed", hash });
+        setBalanceTick((n) => n + 1);
+        setQuoteAttempt((n) => n + 1);
+      }
+    } catch (err: unknown) {
+      setInstantStatus(null);
+      setError(err instanceof Error ? err.message : "Transaction rejected.");
+    }
+  };
+
   const handleAction = (kind: "APPROVE" | "SWAP") => {
     setError(null);
+    setInstantStatus(null);
     if (!config.contracts.router) {
       setError("Router address not configured yet.");
       return;
@@ -383,7 +485,7 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
     }
 
     if (kind === "APPROVE") {
-      setIntent(
+      void dispatchIntent(
         buildApproveIntent({
           chainId: config.chainId,
           token: isBuy ? market.quote : market.token,
@@ -395,6 +497,14 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
       return;
     }
 
+    if (insufficientGas) {
+      setError("You need native HYPE on Elysium to pay transaction gas.");
+      return;
+    }
+    if (insufficientBalance) {
+      setError(`Insufficient ${inSymbol} balance.`);
+      return;
+    }
     if (quoting || minOut === null) {
       setError("Wait for a valid V4 quote before swapping.");
       return;
@@ -404,7 +514,7 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
     const feeBreakdown = isAntiSniperFee
       ? `${totalPct}% (${vaultTaxPct}% vault + anti-sniper + ${liveProtocolPctNum.toFixed(2)}% protocol)`
       : `${totalPct}% (${vaultTaxPct}% vault + ${liveProtocolPctNum.toFixed(2)}% protocol)`;
-    setIntent(
+    void dispatchIntent(
       buildSwapIntent({
         chainId: config.chainId,
         router: config.contracts.router,
@@ -432,13 +542,28 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
         gap: "16px",
       }}
     >
-      {/* Top Header + Slippage Control */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+      {/* Top Header + Instant Mode & Slippage Control */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
           <span className="eyebrow">V4 EXECUTION</span>
-          <span className="pill" style={{ padding: "2px 8px", fontSize: "10px" }}>
-            DIRECT POOL
-          </span>
+          <button
+            type="button"
+            onClick={toggleInstantSwap}
+            aria-pressed={instantSwap}
+            title="Skip review modal and sign swaps directly in your wallet"
+            className="mono"
+            style={{
+              padding: "2px 7px",
+              borderRadius: "999px",
+              fontSize: "10px",
+              fontWeight: 700,
+              border: instantSwap ? "1px solid var(--volt-border)" : "1px solid var(--border)",
+              background: instantSwap ? "var(--volt-dim)" : "rgba(255, 255, 255, 0.02)",
+              color: instantSwap ? "var(--volt)" : "var(--text-dim)",
+            }}
+          >
+            ⚡ {instantSwap ? "INSTANT ON" : "INSTANT"}
+          </button>
         </div>
         <div style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
           <span className="mono" style={{ fontSize: "10.5px", color: "var(--text-dim)", marginRight: "4px" }}>
@@ -825,12 +950,115 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
         }
       `}</style>
 
+      {insufficientGas && (
+        <div
+          style={{
+            color: "var(--warn)",
+            fontSize: "12px",
+            background: "var(--warn-dim)",
+            border: "1px solid rgba(251, 191, 36, 0.35)",
+            borderRadius: "8px",
+            padding: "9px 12px",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "10px",
+          }}
+        >
+          <span>0 HYPE for gas on Elysium</span>
+          <a
+            href={RELAY_BRIDGE_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="mono"
+            style={{ color: "var(--volt)", fontWeight: 700, fontSize: "11px", whiteSpace: "nowrap" }}
+          >
+            Bridge HYPE ↗
+          </a>
+        </div>
+      )}
+
+      {instantStatus && (
+        <div
+          className="mono"
+          style={{
+            fontSize: "11.5px",
+            padding: "8px 12px",
+            borderRadius: "8px",
+            border:
+              instantStatus.state === "confirmed"
+                ? "1px solid rgba(52, 211, 153, 0.4)"
+                : instantStatus.state === "reverted"
+                  ? "1px solid rgba(251, 113, 133, 0.4)"
+                  : "1px solid var(--volt-border)",
+            background:
+              instantStatus.state === "confirmed"
+                ? "rgba(52, 211, 153, 0.08)"
+                : instantStatus.state === "reverted"
+                  ? "var(--down-dim)"
+                  : "var(--volt-dim)",
+            color:
+              instantStatus.state === "confirmed"
+                ? "var(--up)"
+                : instantStatus.state === "reverted"
+                  ? "var(--down)"
+                  : "var(--volt)",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "8px",
+          }}
+        >
+          <span>
+            {instantStatus.state === "signing"
+              ? "Confirm in wallet…"
+              : instantStatus.state === "pending"
+                ? "Confirming on Elysium…"
+                : instantStatus.state === "confirmed"
+                  ? "✓ Confirmed on Elysium"
+                  : "Transaction reverted"}
+          </span>
+          {"hash" in instantStatus && (
+            <a
+              href={`https://elysium.kinetiq.xyz/explorer/tx/${instantStatus.hash}`}
+              target="_blank"
+              rel="noreferrer"
+              style={{ textDecoration: "underline", fontWeight: 700 }}
+            >
+              View Tx ↗
+            </a>
+          )}
+        </div>
+      )}
+
       {/* Action Buttons */}
       <div style={{ display: "grid", gap: "8px" }}>
-        {!isNativeIn && (
-          <button type="button" onClick={() => handleAction("APPROVE")} className="btn-ghost" style={{ width: "100%" }}>
+        {!isNativeIn && needsApproval && (
+          <button
+            type="button"
+            disabled={instantBusy || insufficientGas || insufficientBalance}
+            onClick={() => handleAction("APPROVE")}
+            className="btn-ghost"
+            style={{ width: "100%", borderColor: "var(--volt-border)", color: "var(--volt)" }}
+          >
             1. Approve {inSymbol} for V4 Router
           </button>
+        )}
+
+        {alreadyApproved && (
+          <div
+            className="mono"
+            style={{
+              fontSize: "11px",
+              color: "var(--up)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "6px",
+            }}
+          >
+            <span>✓ {inSymbol} Approved for V4 Router</span>
+          </div>
         )}
 
         {isBuy ? (
@@ -841,11 +1069,19 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
             className="btn-volt"
             style={{ width: "100%", padding: "14px 18px", fontSize: "14.5px" }}
           >
-            {quoting
-              ? "Quoting…"
-              : isNativeIn
-                ? `Buy $${market.symbol} with ${inSymbol}`
-                : `2. Swap ${inSymbol} → $${market.symbol}`}
+            {instantBusy
+              ? "Submitting…"
+              : quoting
+                ? "Quoting…"
+                : insufficientGas
+                  ? "Need HYPE for Gas"
+                  : insufficientBalance
+                    ? `Insufficient ${inSymbol} Balance`
+                    : Boolean(wallet.address) && needsApproval
+                      ? `Approve ${inSymbol} First`
+                      : isNativeIn || alreadyApproved
+                        ? `Buy $${market.symbol} with ${inSymbol}`
+                        : `2. Swap ${inSymbol} → $${market.symbol}`}
           </button>
         ) : (
           <button
@@ -854,7 +1090,19 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
             onClick={() => handleAction("SWAP")}
             className="btn-sell-v4"
           >
-            {quoting ? "Quoting…" : `2. Sell $${market.symbol} → ${outSymbol}`}
+            {instantBusy
+              ? "Submitting…"
+              : quoting
+                ? "Quoting…"
+                : insufficientGas
+                  ? "Need HYPE for Gas"
+                  : insufficientBalance
+                    ? `Insufficient $${market.symbol} Balance`
+                    : Boolean(wallet.address) && needsApproval
+                      ? `Approve $${market.symbol} First`
+                      : alreadyApproved
+                        ? `Sell $${market.symbol} → ${outSymbol}`
+                        : `2. Sell $${market.symbol} → ${outSymbol}`}
           </button>
         )}
       </div>

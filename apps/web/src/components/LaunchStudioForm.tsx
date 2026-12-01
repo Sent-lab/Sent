@@ -10,6 +10,7 @@ import {
   ELYSIUM_TESTNET_CHAIN_ID,
   ELYSIUM_TESTNET_RPC,
   NATIVE_HYPE_ADDRESS,
+  RELAY_BRIDGE_URL,
   STOCK_REWARDS_99901,
   type CuratedQuoteAsset,
 } from "@sent/config";
@@ -480,7 +481,10 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
 
   // Step 3: Optional Initial Buy & Launch
   const [devBuy, setDevBuy] = useState("0");
+  const [nativeHypeBalance, setNativeHypeBalance] = useState<bigint | null>(null);
   const [walletBalance, setWalletBalance] = useState<bigint | null>(null);
+  const [quoteAllowance, setQuoteAllowance] = useState<bigint | null>(null);
+  const [balanceTick, setBalanceTick] = useState<number>(0);
   const [balanceLoading, setBalanceLoading] = useState(false);
   const [intent, setIntent] = useState<TransactionIntent | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -507,11 +511,13 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
   const effectiveAntiSniperStartPct = Math.max(antiSniperStartPct, minEarlyBuyPct);
   const saltBytes = utf8ByteLength(saltText);
 
-  // Live on-chain wallet balance for the selected quote asset on Elysium
+  // Live on-chain wallet balance, native HYPE gas balance & Factory ERC-20 allowance on Elysium
   useEffect(() => {
     const addr = wallet.address;
     if (!addr) {
+      setNativeHypeBalance(null);
       setWalletBalance(null);
+      setQuoteAllowance(null);
       setBalanceLoading(false);
       return;
     }
@@ -519,22 +525,40 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
     setBalanceLoading(true);
     const rpcUrl = appConfig.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
     const client = createPublicClient({ transport: http(rpcUrl) });
+    const factory = appConfig.contracts.factory;
 
-    const fetchBalance = selectedQuote.native
-      ? client.getBalance({ address: addr })
-      : client.readContract({
-          address: selectedQuote.address,
-          abi: erc20Abi,
-          functionName: "balanceOf",
-          args: [addr],
-        });
-
-    void fetchBalance
-      .then((bal) => {
-        if (!cancelled) setWalletBalance(bal);
+    void Promise.all([
+      client.getBalance({ address: addr }),
+      selectedQuote.native
+        ? client.getBalance({ address: addr })
+        : client.readContract({
+            address: selectedQuote.address,
+            abi: erc20Abi,
+            functionName: "balanceOf",
+            args: [addr],
+          }),
+      !selectedQuote.native && factory
+        ? client.readContract({
+            address: selectedQuote.address,
+            abi: erc20Abi,
+            functionName: "allowance",
+            args: [addr, factory],
+          })
+        : Promise.resolve(null),
+    ])
+      .then(([hypeBal, bal, allow]) => {
+        if (!cancelled) {
+          setNativeHypeBalance(hypeBal);
+          setWalletBalance(bal);
+          setQuoteAllowance(allow);
+        }
       })
       .catch(() => {
-        if (!cancelled) setWalletBalance(null);
+        if (!cancelled) {
+          setNativeHypeBalance(null);
+          setWalletBalance(null);
+          setQuoteAllowance(null);
+        }
       })
       .finally(() => {
         if (!cancelled) setBalanceLoading(false);
@@ -543,7 +567,7 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
     return () => {
       cancelled = true;
     };
-  }, [wallet.address, selectedQuote.address, selectedQuote.native, appConfig.chainId, launchSuccessHash]);
+  }, [wallet.address, selectedQuote.address, selectedQuote.native, appConfig.chainId, appConfig.contracts.factory, launchSuccessHash, balanceTick]);
 
   // Keep single-row creator wallet share synced with the Creator slider & auto-fill connected wallet
   useEffect(() => {
@@ -928,7 +952,20 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
     setDevBuy(targetWei > 0n ? formatInputFromWeiFloor(targetWei, selectedQuote.decimals) : "0");
   };
 
-  const needsErc20Approve = !selectedQuote.native && hasDevBuy && Boolean(appConfig.contracts.factory);
+  const needsErc20Approve =
+    !selectedQuote.native &&
+    hasDevBuy &&
+    Boolean(appConfig.contracts.factory) &&
+    (quoteAllowance === null || quoteAllowance < devBuyWei);
+  const erc20AlreadyApproved =
+    !selectedQuote.native &&
+    hasDevBuy &&
+    quoteAllowance !== null &&
+    quoteAllowance >= devBuyWei;
+  const insufficientGas =
+    Boolean(wallet.address) && nativeHypeBalance !== null && nativeHypeBalance === 0n;
+  const insufficientDevBuyBalance =
+    Boolean(wallet.address) && hasDevBuy && walletBalance !== null && devBuyWei > walletBalance;
   const devBuyChips = devBuyChipsForQuote(selectedQuote);
   const invalidSplit = needsVault && splitSum !== 100;
   const protocolFeePctLabel = (appConfig.protocol.protocolFeePips / 10_000).toFixed(2);
@@ -2131,9 +2168,67 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
           )}
 
           <div style={{ display: "grid", gap: "10px" }}>
+            {insufficientGas && (
+              <div
+                style={{
+                  color: "var(--warn)",
+                  fontSize: "12.5px",
+                  background: "var(--warn-dim)",
+                  border: "1px solid rgba(251, 191, 36, 0.35)",
+                  borderRadius: "10px",
+                  padding: "10px 14px",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "12px",
+                  flexWrap: "wrap",
+                }}
+              >
+                <span>Connected wallet has 0 HYPE on Elysium for transaction gas.</span>
+                <a
+                  href={RELAY_BRIDGE_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mono"
+                  style={{ color: "var(--volt)", fontWeight: 700, fontSize: "11.5px", whiteSpace: "nowrap" }}
+                >
+                  Bridge HYPE via Relay ↗
+                </a>
+              </div>
+            )}
+
+            {insufficientDevBuyBalance && (
+              <div
+                style={{
+                  color: "var(--down)",
+                  fontSize: "12.5px",
+                  background: "var(--down-dim)",
+                  border: "1px solid rgba(251, 113, 133, 0.35)",
+                  borderRadius: "10px",
+                  padding: "10px 14px",
+                }}
+              >
+                Insufficient {selectedQuote.symbol} balance for this Dev Buy amount.
+              </div>
+            )}
+
+            {erc20AlreadyApproved && (
+              <div
+                className="mono"
+                style={{
+                  fontSize: "11.5px",
+                  color: "var(--up)",
+                  textAlign: "center",
+                }}
+              >
+                ✓ {selectedQuote.symbol} Approved for SentFactory
+              </div>
+            )}
+
             {needsErc20Approve && appConfig.contracts.factory && (
               <button
                 type="button"
+                disabled={insufficientGas || insufficientDevBuyBalance}
                 onClick={() => {
                   setFormError(null);
                   const parsed = parseDevBuyAmount(devBuy, selectedQuote.decimals, selectedQuote.symbol);
@@ -2153,7 +2248,7 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
                   );
                 }}
                 className="btn-ghost"
-                style={{ width: "100%" }}
+                style={{ width: "100%", borderColor: "var(--volt-border)", color: "var(--volt)" }}
               >
                 1. Approve {selectedQuote.symbol} for Dev Buy
               </button>
@@ -2161,13 +2256,20 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
 
             <button
               type="button"
+              disabled={insufficientGas || insufficientDevBuyBalance || (Boolean(wallet.address) && needsErc20Approve)}
               onClick={handleReview}
               className="btn-volt"
               style={{ width: "100%", padding: "15px 22px", fontSize: "15.5px" }}
             >
-              {hasDevBuy
-                ? `${needsErc20Approve ? "2. " : ""}Launch Token + ${devBuy.trim()} ${selectedQuote.symbol} Dev Buy`
-                : "Launch Token · Free (0 HYPE)"}
+              {insufficientGas
+                ? "Need HYPE for Gas"
+                : insufficientDevBuyBalance
+                  ? `Insufficient ${selectedQuote.symbol} Balance`
+                  : Boolean(wallet.address) && needsErc20Approve
+                    ? `Approve ${selectedQuote.symbol} First`
+                    : hasDevBuy
+                      ? `${needsErc20Approve ? "2. " : ""}Launch Token + ${devBuy.trim()} ${selectedQuote.symbol} Dev Buy`
+                      : "Launch Token · Free (0 HYPE)"}
             </button>
           </div>
         </section>
@@ -2650,6 +2752,7 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
         intent={intent}
         onClose={() => setIntent(null)}
         onSuccess={(txHash) => {
+          setBalanceTick((n) => n + 1);
           if (intent?.kind === "LAUNCH") {
             setSaltText(`SENT-${Math.floor(Date.now() % 10000)}`);
             setLaunchSuccessHash(txHash);
