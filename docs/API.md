@@ -65,8 +65,24 @@ Returns verified `SentVault` fee distributions, buyback-and-burn executions, and
 Query parameters:
 - `limit`: `1..200` (default `60`)
 
+### `GET /v1/markets/:id/image`
+Serves the token's binary avatar (`image/webp`, `image/png`, `image/jpeg`, `image/gif`) decoded from on-chain `metadataUri` with `Cache-Control: public, max-age=86400, immutable` (or `302` redirect for `https://` / `ipfs://` assets). Designed for GMGN, DexScreener, Telegram trading bots, and OpenGraph social cards.
+
+### `GET /v1/markets/:id/metadata`
+Returns standard ERC-20 / screener token metadata JSON (`name`, `symbol`, `decimals`, `address`, `chainId`, `description`, `image`, `logoURI`, `external_url`, and `extensions` for socials, vault, and dividend asset).
+
+### `GET /v1/tokenlist.json`
+Returns a standard Uniswap TokenList v1 JSON containing all indexed SENT Elysium (`99901`) launches and their canonical HTTPS `logoURI` endpoints.
+
+### DexScreener Adapter Endpoints (`/v1/dexscreener/*`)
+Public read endpoints matching the DexScreener Custom DEX Adapter specification:
+- `GET /v1/dexscreener/latest-block`
+- `GET /v1/dexscreener/asset?id=<tokenAddress>`
+- `GET /v1/dexscreener/pair?id=<poolId|tokenAddress>`
+- `GET /v1/dexscreener/events?fromBlock=<n>&toBlock=<m>` (max 2,000 blocks per query)
+
 ### `GET /v1/flywheel`
-Returns live `ProtocolFeeVault` accounting across the `50 / 30 / 20` split (`totalSentBurned`, burn count, quote fee buffers, and recent protocol burn events).
+Returns live `ProtocolFeeVault` accounting across the `50 / 30 / 20` split (`totalSentBurned`, burn count, per-quote breakdown `byQuote[]`, and aggregate buffers).
 
 ---
 

@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { ELYSIUM_MAINNET_CHAIN_ID, NATIVE_HYPE_ADDRESS } from "@sent/config";
-import { buildConfigResponse, formatFlywheelView, toMarketView } from "../src/handlers.ts";
+import {
+  buildConfigResponse,
+  buildMarketMetadataJson,
+  buildTokenList,
+  decodeMarketImage,
+  formatDexScreenerPair,
+  formatDexScreenerSwapEvent,
+  formatFlywheelView,
+  toMarketView,
+} from "../src/handlers.ts";
 
 const cfg = buildConfigResponse({
   chainId: ELYSIUM_MAINNET_CHAIN_ID,
@@ -72,5 +81,79 @@ assert.equal(fw.burnEvents, 12);
 assert.equal(fw.byQuote.length, 1);
 assert.equal(fw.byQuote[0]?.symbol, "USDC");
 assert.equal(fw.byQuote[0]?.decimals, 6);
+
+// Image decoder handles base64 JSON data URLs, IPFS redirects, and rejects SVG XSS
+const tinyPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const decoded = decodeMarketImage(JSON.stringify({ image: `data:image/png;base64,${tinyPng}`, twitter: "https://x.com/sentmarkets" }));
+assert.equal(decoded?.kind, "buffer");
+if (decoded?.kind === "buffer") {
+  assert.equal(decoded.contentType, "image/png");
+  assert.ok(decoded.body.length > 0);
+}
+assert.equal(decodeMarketImage(JSON.stringify({ image: "data:image/svg+xml;base64,PHN2Zz4=" })), null);
+const ipfsDecoded = decodeMarketImage("ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi");
+assert.equal(ipfsDecoded?.kind, "redirect");
+
+// Metadata JSON, TokenList, and DexScreener adapters
+const sampleMarketRow = {
+  poolId: ("0x" + "11".repeat(32)) as `0x${string}`,
+  token: "0x000000000000000000000000000000000000beef" as `0x${string}`,
+  vault: "0x000000000000000000000000000000000000cafe" as `0x${string}`,
+  creator: "0x000000000000000000000000000000000000aaaa" as `0x${string}`,
+  quote: NATIVE_HYPE_ADDRESS,
+  quoteDecimals: 18,
+  rewardToken: "0x11265018bF2d5a99fb71EFaE73aD670203C1dF44" as `0x${string}`,
+  tokenIs0: false,
+  name: "NVDA Ape",
+  symbol: "NVDAAPE",
+  metadataUri: JSON.stringify({ image: `data:image/png;base64,${tinyPng}`, description: "NVDA yield meme" }),
+  creatorFeePips: 50_000,
+  protocolFeePips: 4_000,
+  earlyBuyFeeStartPips: 500_000,
+  earlyBuyFeeWindow: 600,
+  feeLocked: false,
+  creatorBps: 2000,
+  buybackBurnBps: 3000,
+  holderBps: 5000,
+  startTick: 169800,
+  graduationTick: 141600,
+  currentTick: 155700,
+  graduated: false,
+  graduatedAt: null,
+  volumeQuote: 100n * 10n ** 18n,
+  totalBurned: 1_000n * 10n ** 18n,
+  totalDividends: 5n * 10n ** 18n,
+  swapCount: 42,
+  launchedAt: 1_796_000_000,
+  launchedAtBlock: 13_200_000n,
+  lastBlock: 13_200_100n,
+};
+const metaJson = buildMarketMetadataJson(sampleMarketRow, 99901, "https://api.sentmarkets.com");
+assert.equal(metaJson.image, "https://api.sentmarkets.com/v1/markets/0x000000000000000000000000000000000000beef/image");
+const tokenList = buildTokenList([sampleMarketRow], 99901, "https://api.sentmarkets.com");
+assert.equal(tokenList.tokens.length, 1);
+assert.equal(tokenList.tokens[0]?.logoURI, metaJson.image);
+const dexPair = formatDexScreenerPair(sampleMarketRow, "0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7");
+assert.equal(dexPair.pair.dexKey, "sent-v4");
+assert.equal(dexPair.pair.asset0Id, NATIVE_HYPE_ADDRESS);
+assert.equal(dexPair.pair.asset1Id, sampleMarketRow.token);
+const dexEv = formatDexScreenerSwapEvent({
+  blockNumber: 13_200_010n,
+  logIndex: 3,
+  txHash: ("0x" + "22".repeat(32)) as `0x${string}`,
+  poolId: sampleMarketRow.poolId,
+  token: sampleMarketRow.token,
+  quote: NATIVE_HYPE_ADDRESS,
+  quoteDecimals: 18,
+  tokenIs0: false,
+  sender: sampleMarketRow.creator,
+  isBuy: true,
+  quoteAmount: 2n * 10n ** 18n,
+  tokenAmount: 100_000n * 10n ** 18n,
+  priceWad: 2n * 10n ** 13n,
+  timestamp: 1_796_000_100,
+});
+assert.equal(dexEv.asset0In, "2");
+assert.equal(dexEv.asset1Out, "100000");
 
 console.log("sim:api PASS (Elysium 99901 handlers verified)");

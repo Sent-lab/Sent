@@ -2,6 +2,7 @@
  * SENT v2 — pure HTTP API handlers for Kinetiq Elysium (99901 / 99801).
  */
 
+import { formatUnits } from "viem";
 import {
   CURATED_QUOTES_99901,
   PROTOCOL_CONSTANTS,
@@ -10,7 +11,14 @@ import {
   UNISWAP_V4_99901,
   findCuratedAsset,
 } from "@sent/config";
-import type { CandleRow, FlywheelSummary, MarketRow, SwapRow, VaultEventRow } from "@sent/database";
+import type {
+  CandleRow,
+  DexScreenerSwapRow,
+  FlywheelSummary,
+  MarketRow,
+  SwapRow,
+  VaultEventRow,
+} from "@sent/database";
 import { graduationProgressBps, tickToMarketCapQuote, tickToPriceQuotePerToken } from "@sent/economics";
 
 export interface MarketView {
@@ -263,5 +271,252 @@ export function formatFlywheelView(summary: FlywheelSummary) {
         treasuryQuote: q.treasuryQuote.toString(),
       };
     }),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Screener, Bot & GMGN Metadata / Image / TokenList / DexScreener Adapters
+// ---------------------------------------------------------------------------
+
+export interface ParsedMarketMetadata {
+  readonly image: string | null;
+  readonly description: string | null;
+  readonly twitter: string | null;
+  readonly website: string | null;
+  readonly telegram: string | null;
+}
+
+const DATA_IMAGE_RE = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i;
+
+function safeHttpLink(val: unknown): string | null {
+  if (typeof val !== "string") return null;
+  const t = val.trim();
+  if (t.startsWith("https://") || t.startsWith("http://")) return t;
+  return null;
+}
+
+function safeImageSource(val: unknown): string | null {
+  if (typeof val !== "string") return null;
+  const t = val.trim();
+  if (!t) return null;
+  if (
+    t.startsWith("https://") ||
+    t.startsWith("http://") ||
+    t.startsWith("ipfs://") ||
+    DATA_IMAGE_RE.test(t)
+  ) {
+    return t;
+  }
+  return null;
+}
+
+export function parseMarketMetadataUri(uri: string | null | undefined): ParsedMarketMetadata {
+  const empty: ParsedMarketMetadata = {
+    image: null,
+    description: null,
+    twitter: null,
+    website: null,
+    telegram: null,
+  };
+  if (!uri) return empty;
+  const trimmed = uri.trim();
+  if (!trimmed) return empty;
+
+  if (
+    DATA_IMAGE_RE.test(trimmed) ||
+    trimmed.startsWith("ipfs://") ||
+    (/\.(png|jpg|jpeg|webp|gif)(\?.*)?$/i.test(trimmed) && safeHttpLink(trimmed) !== null)
+  ) {
+    return { ...empty, image: safeImageSource(trimmed) };
+  }
+
+  let jsonText: string | null = null;
+  if (trimmed.startsWith("{")) {
+    jsonText = trimmed;
+  } else if (trimmed.startsWith("data:application/json;utf8,")) {
+    try {
+      jsonText = decodeURIComponent(trimmed.slice("data:application/json;utf8,".length));
+    } catch {
+      return empty;
+    }
+  } else if (trimmed.startsWith("data:application/json;base64,")) {
+    try {
+      jsonText = Buffer.from(trimmed.slice("data:application/json;base64,".length), "base64").toString(
+        "utf8",
+      );
+    } catch {
+      return empty;
+    }
+  }
+
+  if (!jsonText) return empty;
+  try {
+    const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+    return {
+      image: safeImageSource(parsed.image),
+      description:
+        typeof parsed.description === "string" && parsed.description.trim()
+          ? parsed.description.trim()
+          : null,
+      twitter: safeHttpLink(parsed.twitter),
+      website: safeHttpLink(parsed.website),
+      telegram: safeHttpLink(parsed.telegram),
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export type DecodedMarketImage =
+  | { readonly kind: "buffer"; readonly contentType: string; readonly body: Buffer }
+  | { readonly kind: "redirect"; readonly url: string };
+
+/** Extracts a renderable binary image or canonical HTTPS redirect from a market's on-chain metadataUri. */
+export function decodeMarketImage(metadataUri: string): DecodedMarketImage | null {
+  const { image } = parseMarketMetadataUri(metadataUri);
+  if (!image) return null;
+  const dataMatch = DATA_IMAGE_RE.exec(image);
+  if (dataMatch) {
+    const rawType = dataMatch[1]!.toLowerCase();
+    const contentType = rawType === "image/jpg" ? "image/jpeg" : rawType;
+    const body = Buffer.from(dataMatch[2]!, "base64");
+    if (body.length === 0) return null;
+    return { kind: "buffer", contentType, body };
+  }
+  if (image.startsWith("ipfs://")) {
+    const cid = image.slice("ipfs://".length).replace(/^\/+/, "");
+    if (!cid) return null;
+    return { kind: "redirect", url: `https://ipfs.io/ipfs/${cid}` };
+  }
+  if (image.startsWith("https://") || image.startsWith("http://")) {
+    return { kind: "redirect", url: image };
+  }
+  return null;
+}
+
+export function buildMarketMetadataJson(market: MarketRow, chainId: number, apiBaseUrl: string) {
+  const parsed = parseMarketMetadataUri(market.metadataUri);
+  const quoteMeta = findCuratedAsset(market.quote);
+  const rewardMeta = findCuratedAsset(market.rewardToken);
+  const hasImage = decodeMarketImage(market.metadataUri) !== null;
+  const imageUrl = hasImage ? `${apiBaseUrl}/v1/markets/${market.token}/image` : null;
+
+  return {
+    name: market.name,
+    symbol: market.symbol,
+    decimals: 18,
+    address: market.token,
+    chainId,
+    description:
+      parsed.description ??
+      `${market.name} ($${market.symbol}) launched on SENT Markets (Uniswap V4, Kinetiq Elysium ${chainId}).`,
+    image: imageUrl,
+    logoURI: imageUrl,
+    external_url: `https://sentmarkets.com/t/${market.token}`,
+    extensions: {
+      poolId: market.poolId,
+      vault: market.vault,
+      quote: market.quote,
+      quoteSymbol: quoteMeta?.symbol ?? "QUOTE",
+      rewardToken: market.rewardToken,
+      rewardSymbol: rewardMeta?.symbol ?? quoteMeta?.symbol ?? "QUOTE",
+      twitter: parsed.twitter,
+      website: parsed.website,
+      telegram: parsed.telegram,
+    },
+  };
+}
+
+export function buildTokenList(markets: readonly MarketRow[], chainId: number, apiBaseUrl: string) {
+  return {
+    name: "SENT Markets Elysium",
+    timestamp: new Date().toISOString(),
+    version: { major: 1, minor: 0, patch: markets.length },
+    logoURI: "https://sentmarkets.com/opengraph-image.png",
+    keywords: ["sent", "elysium", "kinetiq", "uniswap-v4", "launchpad"],
+    tokens: markets.map((m) => {
+      const hasImage = decodeMarketImage(m.metadataUri) !== null;
+      return {
+        chainId,
+        address: m.token,
+        name: m.name,
+        symbol: m.symbol,
+        decimals: 18,
+        ...(hasImage ? { logoURI: `${apiBaseUrl}/v1/markets/${m.token}/image` } : {}),
+      };
+    }),
+  };
+}
+
+export function formatDexScreenerAsset(address: string, market: MarketRow | null) {
+  if (market !== null) {
+    return {
+      asset: {
+        id: market.token,
+        name: market.name,
+        symbol: market.symbol,
+        totalSupply: "1000000000",
+        circulatingSupply: "1000000000",
+      },
+    };
+  }
+  const curated = findCuratedAsset(address);
+  if (!curated) return null;
+  return {
+    asset: {
+      id: curated.address,
+      name: curated.name,
+      symbol: curated.symbol,
+    },
+  };
+}
+
+export function formatDexScreenerPair(market: MarketRow, factory: `0x${string}`) {
+  const asset0Id = market.tokenIs0 ? market.token : market.quote;
+  const asset1Id = market.tokenIs0 ? market.quote : market.token;
+  return {
+    pair: {
+      id: market.poolId,
+      dexKey: "sent-v4",
+      asset0Id,
+      asset1Id,
+      factoryAddress: factory,
+      createdAtBlockNumber: Number(market.launchedAtBlock),
+      createdAtBlockTimestamp: market.launchedAt,
+      feeBps: Math.round((market.creatorFeePips + market.protocolFeePips) / 100),
+    },
+  };
+}
+
+export function formatDexScreenerSwapEvent(row: DexScreenerSwapRow) {
+  const tokenQty = formatUnits(row.tokenAmount, 18);
+  const quoteQty = formatUnits(row.quoteAmount, row.quoteDecimals);
+  // isBuy: trader pays quote, receives token. Sell: trader pays token, receives quote.
+  const tokenIn = row.isBuy ? "0" : tokenQty;
+  const tokenOut = row.isBuy ? tokenQty : "0";
+  const quoteIn = row.isBuy ? quoteQty : "0";
+  const quoteOut = row.isBuy ? "0" : quoteQty;
+
+  const asset0In = row.tokenIs0 ? tokenIn : quoteIn;
+  const asset0Out = row.tokenIs0 ? tokenOut : quoteOut;
+  const asset1In = row.tokenIs0 ? quoteIn : tokenIn;
+  const asset1Out = row.tokenIs0 ? quoteOut : tokenOut;
+
+  return {
+    eventType: "swap" as const,
+    block: {
+      blockNumber: Number(row.blockNumber),
+      blockTimestamp: row.timestamp,
+    },
+    txnId: row.txHash,
+    txnIndex: 0,
+    eventIndex: row.logIndex,
+    maker: row.sender,
+    pairId: row.poolId,
+    asset0In,
+    asset0Out,
+    asset1In,
+    asset1Out,
+    priceNative: formatUnits(row.priceWad, 18),
   };
 }

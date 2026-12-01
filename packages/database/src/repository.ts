@@ -419,6 +419,79 @@ export async function listSwaps(db: Db, poolId: string, limit = 80): Promise<Swa
   }));
 }
 
+export interface DexScreenerSwapRow {
+  readonly blockNumber: bigint;
+  readonly logIndex: number;
+  readonly txHash: `0x${string}`;
+  readonly poolId: `0x${string}`;
+  readonly token: `0x${string}`;
+  readonly quote: `0x${string}`;
+  readonly quoteDecimals: number;
+  readonly tokenIs0: boolean;
+  readonly sender: `0x${string}`;
+  readonly isBuy: boolean;
+  readonly quoteAmount: bigint;
+  readonly tokenAmount: bigint;
+  readonly priceWad: bigint;
+  readonly timestamp: number;
+}
+
+export async function getLatestBlockInfo(
+  db: Db,
+): Promise<{ readonly blockNumber: bigint; readonly blockTimestamp: number } | null> {
+  const row = await db.queryOne<Record<string, unknown>>(
+    "SELECT number, timestamp FROM blocks ORDER BY number DESC LIMIT 1",
+  );
+  if (row !== null) {
+    return {
+      blockNumber: big(row.number, "number"),
+      blockTimestamp: Number(big(row.timestamp, "timestamp")),
+    };
+  }
+  const cursor = await getCursor(db);
+  if (cursor === null) return null;
+  return {
+    blockNumber: cursor.lastBlock,
+    blockTimestamp: Math.floor(Date.now() / 1000),
+  };
+}
+
+export async function listSwapsInBlockRange(
+  db: Db,
+  fromBlock: bigint,
+  toBlock: bigint,
+  limit = 1000,
+): Promise<DexScreenerSwapRow[]> {
+  const rows = await db.query<Record<string, unknown>>(
+    `SELECT
+       s.block_number, s.log_index, s.tx_hash, s.pool_id, s.sender,
+       s.is_buy, s.quote_amount, s.token_amount, s.price_wad, s.timestamp,
+       m.token, m.quote, m.quote_decimals, m.token_is_0
+     FROM swaps s
+     INNER JOIN markets m ON m.pool_id = s.pool_id
+     WHERE s.block_number >= $1 AND s.block_number <= $2
+     ORDER BY s.block_number ASC, s.log_index ASC
+     LIMIT $3`,
+    [fromBlock.toString(), toBlock.toString(), Math.max(1, Math.min(limit, 2000))],
+  );
+  return rows.map((r) => ({
+    blockNumber: big(r.block_number, "block_number"),
+    logIndex: Number(r.log_index),
+    txHash: hexBytes(r.tx_hash, "tx_hash"),
+    poolId: hexBytes(r.pool_id, "pool_id"),
+    token: addr(r.token, "token"),
+    quote: addr(r.quote, "quote"),
+    quoteDecimals: Number(r.quote_decimals),
+    tokenIs0: Boolean(r.token_is_0),
+    sender: addr(r.sender, "sender"),
+    isBuy: Boolean(r.is_buy),
+    quoteAmount: big(r.quote_amount, "quote_amount"),
+    tokenAmount: big(r.token_amount, "token_amount"),
+    priceWad: big(r.price_wad, "price_wad"),
+    timestamp: Number(big(r.timestamp, "timestamp")),
+  }));
+}
+
 export async function listVaultEvents(db: Db, poolId: string, limit = 60): Promise<VaultEventRow[]> {
   const rows = await db.query<Record<string, unknown>>(
     `SELECT * FROM vault_events WHERE pool_id = $1 ORDER BY block_number DESC, log_index DESC LIMIT $2`,

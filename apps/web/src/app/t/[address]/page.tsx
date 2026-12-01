@@ -3,6 +3,7 @@ import Link from "next/link";
 import { cache } from "react";
 import type { JSX } from "react";
 import { getCandles, getConfig, getMarket, getPrices, getSwaps, getVaultEvents } from "../../../lib/api.ts";
+import { parseTokenMetadata } from "../../../lib/metadata.ts";
 import { TerminalWorkspace } from "../../../components/TerminalWorkspace.tsx";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +22,10 @@ export async function generateMetadata({
   const description = `Trade $${market.symbol} (${market.name}) on SENT — Uniswap V4 direct pool on Kinetiq Elysium (${market.quoteSymbol} pair) with permanently locked LP${
     market.holderBps > 0 ? ` and ${market.holderBps / 100}% on-chain ${market.rewardSymbol} dividends` : ""
   }.`;
+  const hasTokenImage = parseTokenMetadata(market.metadataUri).image !== null;
+  const tokenImageUrl = hasTokenImage
+    ? `https://api.sentmarkets.com/v1/markets/${market.token}/image`
+    : undefined;
   return {
     title,
     description,
@@ -28,12 +33,14 @@ export async function generateMetadata({
       title: `${title} · SENT`,
       description,
       url: `https://sentmarkets.com/t/${market.token}`,
+      ...(tokenImageUrl ? { images: [{ url: tokenImageUrl, alt: `${market.name} ($${market.symbol})` }] } : {}),
     },
     twitter: {
       card: "summary_large_image",
       site: "@sentmarkets",
       title: `${title} · SENT`,
       description,
+      ...(tokenImageUrl ? { images: [tokenImageUrl] } : {}),
     },
   };
 }
