@@ -282,33 +282,65 @@ export async function runKeeperTick(
     return val;
   };
 
-  for (const m of markets) {
-    if (m.vault === null) continue;
+  // Batch pending vault fee + quote buffer reads in chunks of 50 vaults (2 HTTP calls per 100 pools instead of 100).
+  const VAULT_SCAN_CHUNK_SIZE = 50;
+  const vaultMarkets = markets.filter(
+    (m): m is (typeof markets)[number] & { vault: `0x${string}` } => m.vault !== null,
+  );
+  const flushCandidates: Array<{
+    market: (typeof vaultMarkets)[number];
+    pendingHook: bigint;
+    pendingBuffer: bigint;
+  }> = [];
+
+  for (let offset = 0; offset < vaultMarkets.length; offset += VAULT_SCAN_CHUNK_SIZE) {
+    const chunk = vaultMarkets.slice(offset, offset + VAULT_SCAN_CHUNK_SIZE);
     try {
-      const [pendingHook, pendingBuffer] = await Promise.all([
-        publicClient.readContract({
+      const calls = chunk.flatMap((m) => [
+        {
           address: cfg.hook,
           abi: sentHookAbi,
-          functionName: "pendingVaultFees",
-          args: [m.poolId],
-        }),
-        publicClient.readContract({
+          functionName: "pendingVaultFees" as const,
+          args: [m.poolId] as const,
+        },
+        {
           address: m.vault,
           abi: sentVaultAbi,
-          functionName: "pendingQuoteBuffer",
-        }),
+          functionName: "pendingQuoteBuffer" as const,
+        },
       ]);
+      const results = await publicClient.multicall({ contracts: calls, allowFailure: true });
+      for (let i = 0; i < chunk.length; i++) {
+        const m = chunk[i]!;
+        const hookRes = results[i * 2];
+        const bufRes = results[i * 2 + 1];
+        if (hookRes?.status !== "success" || bufRes?.status !== "success") continue;
+        const pendingHook = typeof hookRes.result === "bigint" ? hookRes.result : 0n;
+        const pendingBuffer = typeof bufRes.result === "bigint" ? bufRes.result : 0n;
+        const available = pendingHook + pendingBuffer;
+        const quoteDecimals = findCuratedAsset(m.quote)?.decimals ?? 18;
+        const quotePrice = usdPrices[m.quote.toLowerCase()] ?? null;
+        const threshold = computeFlushThresholdWei(
+          quoteDecimals,
+          quotePrice,
+          cfg.minFlushUsd,
+          cfg.minFlushQuoteWei,
+        );
+        if (available < threshold || available <= 0n || walletClient === null) continue;
+        flushCandidates.push({ market: m, pendingHook, pendingBuffer });
+      }
+    } catch (err) {
+      log?.warn("keeper_vault_scan_failed", {
+        offset,
+        count: chunk.length,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
 
-      const available = pendingHook + pendingBuffer;
-      const quoteDecimals = findCuratedAsset(m.quote)?.decimals ?? 18;
-      const quotePrice = usdPrices[m.quote.toLowerCase()] ?? null;
-      const threshold = computeFlushThresholdWei(
-        quoteDecimals,
-        quotePrice,
-        cfg.minFlushUsd,
-        cfg.minFlushQuoteWei,
-      );
-      if (available < threshold || available <= 0n || walletClient === null) continue;
+  for (const { market: m, pendingHook, pendingBuffer } of flushCandidates) {
+    if (walletClient === null) break;
+    try {
 
       const vaultKey = m.vault.toLowerCase();
       let staticMeta = vaultMetaCache.get(vaultKey);
@@ -408,20 +440,63 @@ export async function runKeeperTick(
   let protocolBuybacksExecuted = 0;
 
   if (walletClient !== null) {
-    const sentToken = await publicClient.readContract({
-      address: cfg.protocolFeeVault,
-      abi: protocolFeeVaultAbi,
-      functionName: "sentToken",
-    });
-    const sentConfigured = sentToken.toLowerCase() !== ZERO_ADDRESS;
-
     // Deduplicate quotes case-insensitively so checksummed CURATED_QUOTES_99901 and lowercase DB rows never fire twice.
     const quoteAddresses = new Set<`0x${string}`>(
       CURATED_QUOTES_99901.map((q) => q.address.toLowerCase() as `0x${string}`),
     );
     for (const m of markets) quoteAddresses.add(m.quote.toLowerCase() as `0x${string}`);
+    const quoteList = Array.from(quoteAddresses);
 
-    for (const quoteAddr of quoteAddresses) {
+    // Batch sentToken + all quote pendingProtocolFees & buybackBuffer reads into 1 Multicall3 request.
+    let sentConfigured = false;
+    const pendingProtoByQuote = new Map<string, bigint>();
+    const buybackBufByQuote = new Map<string, bigint>();
+    try {
+      const protoCalls = [
+        {
+          address: cfg.protocolFeeVault,
+          abi: protocolFeeVaultAbi,
+          functionName: "sentToken" as const,
+        },
+        ...quoteList.flatMap((quoteAddr) => [
+          {
+            address: cfg.hook,
+            abi: sentHookAbi,
+            functionName: "pendingProtocolFees" as const,
+            args: [quoteAddr] as const,
+          },
+          {
+            address: cfg.protocolFeeVault,
+            abi: protocolFeeVaultAbi,
+            functionName: "buybackBuffer" as const,
+            args: [quoteAddr] as const,
+          },
+        ]),
+      ];
+      const protoResults = await publicClient.multicall({ contracts: protoCalls, allowFailure: true });
+      const sentRes = protoResults[0];
+      if (sentRes?.status === "success" && typeof sentRes.result === "string") {
+        sentConfigured = sentRes.result.toLowerCase() !== ZERO_ADDRESS;
+      }
+      for (let i = 0; i < quoteList.length; i++) {
+        const qAddr = quoteList[i]!;
+        const pRes = protoResults[1 + i * 2];
+        const bRes = protoResults[1 + i * 2 + 1];
+        if (pRes?.status === "success" && typeof pRes.result === "bigint") {
+          pendingProtoByQuote.set(qAddr, pRes.result);
+        }
+        if (bRes?.status === "success" && typeof bRes.result === "bigint") {
+          buybackBufByQuote.set(qAddr, bRes.result);
+        }
+      }
+    } catch (err) {
+      log?.warn("keeper_protocol_scan_failed", {
+        quotes: quoteList.length,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    for (const quoteAddr of quoteList) {
       try {
         const meta = findCuratedAsset(quoteAddr);
         const decimals = meta?.decimals ?? 18;
@@ -434,12 +509,8 @@ export async function runKeeperTick(
         );
 
         // Permissionless 50/30/20 collection works even before $SENT token is launched
-        const pendingProto = await publicClient.readContract({
-          address: cfg.hook,
-          abi: sentHookAbi,
-          functionName: "pendingProtocolFees",
-          args: [quoteAddr],
-        });
+        const pendingProto = pendingProtoByQuote.get(quoteAddr) ?? 0n;
+        let collectedNow = false;
         if (pendingProto >= threshold && pendingProto > 0n) {
           const hash = await walletClient.writeContract({
             address: cfg.protocolFeeVault,
@@ -450,16 +521,19 @@ export async function runKeeperTick(
           });
           await publicClient.waitForTransactionReceipt({ hash, timeout: 45_000 });
           protocolQuotesCollected += 1;
+          collectedNow = true;
         }
 
         if (!sentConfigured) continue;
 
-        const buf = await publicClient.readContract({
-          address: cfg.protocolFeeVault,
-          abi: protocolFeeVaultAbi,
-          functionName: "buybackBuffer",
-          args: [quoteAddr],
-        });
+        const buf = collectedNow
+          ? await publicClient.readContract({
+              address: cfg.protocolFeeVault,
+              abi: protocolFeeVaultAbi,
+              functionName: "buybackBuffer",
+              args: [quoteAddr],
+            })
+          : (buybackBufByQuote.get(quoteAddr) ?? 0n);
         if (buf < threshold || buf <= 0n) continue;
 
         const maxChunk = await getMaxChunk(quoteAddr);

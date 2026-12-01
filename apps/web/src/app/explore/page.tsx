@@ -17,7 +17,7 @@ export default async function ExplorePage({
   const sort = sp.sort ?? "trending";
 
   const [markets, prices] = await Promise.all([
-    getMarkets({ limit: 100 }),
+    getMarkets({ sort: "new", limit: 500 }),
     getPrices(),
   ]);
 

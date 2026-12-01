@@ -65,7 +65,7 @@ const FEATURES = [
 
 export default async function HomePage(): Promise<JSX.Element> {
   const [markets, prices] = await Promise.all([
-    getMarkets({ sort: "volume", limit: 100 }),
+    getMarkets({ sort: "new", limit: 500 }),
     getPrices(),
   ]);
 

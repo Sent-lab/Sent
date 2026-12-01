@@ -180,7 +180,7 @@ export function ExploreBoard({
   useEffect(() => {
     let alive = true;
     const refresh = () => {
-      void Promise.all([getMarkets({ sort: "volume", limit: 100 }), getPrices()])
+      void Promise.all([getMarkets({ sort: "new", limit: 500 }), getPrices()])
         .then(([nextMarkets, nextPrices]) => {
           if (!alive) return;
           if (nextMarkets.length > 0) setMarkets(nextMarkets);
