@@ -452,9 +452,10 @@ export function formatDexScreenerAsset(address: string, market: MarketRow | null
   if (market !== null) {
     return {
       asset: {
-        id: market.token,
+        id: market.token.toLowerCase(),
         name: market.name,
         symbol: market.symbol,
+        decimals: 18,
         totalSupply: "1000000000",
         circulatingSupply: "1000000000",
       },
@@ -464,23 +465,24 @@ export function formatDexScreenerAsset(address: string, market: MarketRow | null
   if (!curated) return null;
   return {
     asset: {
-      id: curated.address,
+      id: curated.address.toLowerCase(),
       name: curated.name,
       symbol: curated.symbol,
+      decimals: curated.decimals,
     },
   };
 }
 
 export function formatDexScreenerPair(market: MarketRow, factory: `0x${string}`) {
-  const asset0Id = market.tokenIs0 ? market.token : market.quote;
-  const asset1Id = market.tokenIs0 ? market.quote : market.token;
+  const asset0Id = (market.tokenIs0 ? market.token : market.quote).toLowerCase();
+  const asset1Id = (market.tokenIs0 ? market.quote : market.token).toLowerCase();
   return {
     pair: {
-      id: market.poolId,
+      id: market.poolId.toLowerCase(),
       dexKey: "sent-v4",
       asset0Id,
       asset1Id,
-      factoryAddress: factory,
+      factoryAddress: factory.toLowerCase(),
       createdAtBlockNumber: Number(market.launchedAtBlock),
       createdAtBlockTimestamp: market.launchedAt,
       feeBps: Math.round((market.creatorFeePips + market.protocolFeePips) / 100),
