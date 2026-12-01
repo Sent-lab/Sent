@@ -12,6 +12,8 @@ export interface Eip1193Provider {
 export interface DiscoveredWallet {
   readonly id: string;
   readonly name: string;
+  readonly icon?: string;
+  readonly rdns?: string;
   readonly provider: Eip1193Provider;
 }
 
@@ -29,11 +31,22 @@ declare global {
 export async function discoverInjectedWallets(fallback?: Eip1193Provider): Promise<DiscoveredWallet[]> {
   const announced = new Map<string, DiscoveredWallet>();
   const onAnnounce = (event: Event): void => {
-    const detail = (event as CustomEvent<{ info?: { uuid?: string; name?: string; rdns?: string }; provider?: Eip1193Provider }>).detail;
+    const detail = (
+      event as CustomEvent<{
+        info?: { uuid?: string; name?: string; rdns?: string; icon?: string };
+        provider?: Eip1193Provider;
+      }>
+    ).detail;
     if (detail?.provider === undefined) return;
     const info = detail.info ?? {};
     const id = info.uuid ?? info.rdns ?? `wallet-${announced.size}`;
-    announced.set(id, { id, name: info.name ?? info.rdns ?? "Browser wallet", provider: detail.provider });
+    announced.set(id, {
+      id,
+      name: info.name ?? info.rdns ?? "Browser wallet",
+      ...(typeof info.icon === "string" && info.icon ? { icon: info.icon } : {}),
+      ...(typeof info.rdns === "string" && info.rdns ? { rdns: info.rdns } : {}),
+      provider: detail.provider,
+    });
   };
 
   window.addEventListener("eip6963:announceProvider", onAnnounce);

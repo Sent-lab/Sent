@@ -2,16 +2,36 @@
 
 /**
  * SENT v2 — global shared EIP-1193/EIP-6963 wallet store targeting Kinetiq Elysium (99901).
+ *
+ * Supports multi-wallet EIP-6963 discovery (Rabby, MetaMask, OKX, Coinbase, Rainbow, etc.),
+ * explicit wallet selection without silently hijacking MetaMask, persistent preference,
+ * and clean disconnect / switch flows.
  */
 
 import { useSyncExternalStore } from "react";
-import { ELYSIUM_MAINNET_CHAIN_ID, ELYSIUM_MAINNET_RPC, ELYSIUM_TESTNET_CHAIN_ID, ELYSIUM_TESTNET_RPC } from "@sent/config";
+import {
+  ELYSIUM_MAINNET_CHAIN_ID,
+  ELYSIUM_MAINNET_RPC,
+  ELYSIUM_TESTNET_CHAIN_ID,
+  ELYSIUM_TESTNET_RPC,
+} from "@sent/config";
 import type { TransactionIntent } from "@sent/sdk";
-import { discoverInjectedWallets, type Eip1193Provider } from "./injectedWallets.ts";
+import {
+  discoverInjectedWallets,
+  type DiscoveredWallet,
+  type Eip1193Provider,
+} from "./injectedWallets.ts";
 
 export const CHAIN_ID = Number(process.env.NEXT_PUBLIC_CHAIN_ID || ELYSIUM_MAINNET_CHAIN_ID);
 
 export type ReceiptStatus = "confirmed" | "reverted" | "timeout";
+
+export interface WalletOption {
+  readonly id: string;
+  readonly name: string;
+  readonly icon?: string;
+  readonly rdns?: string;
+}
 
 export interface WalletSnapshot {
   readonly available: boolean;
@@ -21,11 +41,20 @@ export interface WalletSnapshot {
   readonly connecting: boolean;
   readonly error: string | null;
   readonly walletName: string | null;
+  readonly walletId: string | null;
+  readonly wallets: readonly WalletOption[];
 }
 
+const PREF_KEY = "sent.walletPreference";
+const DISCONNECTED_KEY = "sent.walletDisconnected";
+
 const listeners = new Set<() => void>();
+let discovered: readonly DiscoveredWallet[] = [];
 let activeProvider: Eip1193Provider | null = null;
 let initPromise: Promise<void> | null = null;
+
+let accountsHandler: ((accs: unknown) => void) | null = null;
+let chainHandler: ((raw: unknown) => void) | null = null;
 
 let snapshot: WalletSnapshot = {
   available: false,
@@ -35,6 +64,8 @@ let snapshot: WalletSnapshot = {
   connecting: false,
   error: null,
   walletName: null,
+  walletId: null,
+  wallets: [],
 };
 
 function emit(patch: Partial<WalletSnapshot>): void {
@@ -48,21 +79,95 @@ function parseChainId(hex: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function readStorage(key: string): string | null {
+  try {
+    return typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, val: string | null): void {
+  try {
+    if (typeof window === "undefined") return;
+    if (val === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, val);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+function detachProviderListeners(): void {
+  if (!activeProvider) return;
+  if (accountsHandler) {
+    activeProvider.removeListener?.("accountsChanged", accountsHandler as (...args: never[]) => void);
+    accountsHandler = null;
+  }
+  if (chainHandler) {
+    activeProvider.removeListener?.("chainChanged", chainHandler as (...args: never[]) => void);
+    chainHandler = null;
+  }
+}
+
+function bindProvider(wallet: DiscoveredWallet): void {
+  if (activeProvider === wallet.provider && snapshot.walletId === wallet.id) return;
+  detachProviderListeners();
+  activeProvider = wallet.provider;
+
+  accountsHandler = (accs: unknown) => {
+    const list = Array.isArray(accs) ? (accs as string[]) : [];
+    const nextAddr = list[0] ? (list[0].toLowerCase() as `0x${string}`) : null;
+    if (nextAddr === null) writeStorage(DISCONNECTED_KEY, "1");
+    emit({ address: nextAddr, error: null });
+  };
+  chainHandler = (raw: unknown) => {
+    const cid = parseChainId(raw);
+    emit({ chainId: cid, wrongChain: cid !== null && cid !== CHAIN_ID, error: null });
+  };
+
+  activeProvider.on?.("accountsChanged", accountsHandler as (...args: never[]) => void);
+  activeProvider.on?.("chainChanged", chainHandler as (...args: never[]) => void);
+  emit({ available: true, walletName: wallet.name, walletId: wallet.id });
+}
+
+function toWalletOptions(list: readonly DiscoveredWallet[]): WalletOption[] {
+  return list.map((w) => ({
+    id: w.id,
+    name: w.name,
+    ...(w.icon ? { icon: w.icon } : {}),
+    ...(w.rdns ? { rdns: w.rdns } : {}),
+  }));
+}
+
 function initProvider(): Promise<void> {
   if (typeof window === "undefined") return Promise.resolve();
   if (initPromise !== null) return initPromise;
 
   initPromise = (async () => {
     const wallets = await discoverInjectedWallets(window.ethereum as Eip1193Provider | undefined);
-    const chosen = wallets.find((w) => w.name.toLowerCase().includes("metamask")) ?? wallets[0];
-    if (!chosen) return;
-    activeProvider = chosen.provider;
-    emit({ available: true, walletName: chosen.name });
+    discovered = wallets;
+    emit({ available: wallets.length > 0, wallets: toWalletOptions(wallets) });
+    if (wallets.length === 0) return;
+
+    const preferred = readStorage(PREF_KEY);
+    const chosen =
+      (preferred
+        ? wallets.find(
+            (w) =>
+              w.id === preferred ||
+              w.rdns === preferred ||
+              w.name.toLowerCase() === preferred.toLowerCase(),
+          )
+        : undefined) ?? wallets[0]!;
+
+    bindProvider(chosen);
+
+    if (readStorage(DISCONNECTED_KEY) === "1") return;
 
     try {
       const [accounts, rawChain] = await Promise.all([
-        activeProvider.request({ method: "eth_accounts" }) as Promise<string[]>,
-        activeProvider.request({ method: "eth_chainId" }) as Promise<string>,
+        chosen.provider.request({ method: "eth_accounts" }) as Promise<string[]>,
+        chosen.provider.request({ method: "eth_chainId" }) as Promise<string>,
       ]);
       const cid = parseChainId(rawChain);
       const addr = accounts?.[0] ? (accounts[0].toLowerCase() as `0x${string}`) : null;
@@ -70,38 +175,56 @@ function initProvider(): Promise<void> {
     } catch {
       // Ignore passive read errors on locked wallets
     }
-
-    activeProvider.on?.("accountsChanged", (accs: unknown) => {
-      const list = Array.isArray(accs) ? (accs as string[]) : [];
-      emit({ address: list[0] ? (list[0].toLowerCase() as `0x${string}`) : null, error: null });
-    });
-    activeProvider.on?.("chainChanged", (raw: unknown) => {
-      const cid = parseChainId(raw);
-      emit({ chainId: cid, wrongChain: cid !== null && cid !== CHAIN_ID, error: null });
-    });
   })();
 
   return initPromise;
 }
 
-async function connectWallet(): Promise<void> {
+async function connectWallet(walletId?: string): Promise<void> {
   await initProvider();
-  if (!activeProvider) {
-    emit({ error: "No EVM wallet detected. Install MetaMask or Rabby." });
+  const target = walletId
+    ? discovered.find((w) => w.id === walletId)
+    : discovered.find((w) => w.id === snapshot.walletId) ?? discovered[0];
+
+  if (!target) {
+    emit({ error: "No EVM wallet detected. Install Rabby, MetaMask, or OKX Wallet." });
     return;
   }
+
+  bindProvider(target);
+  writeStorage(PREF_KEY, target.rdns ?? target.id);
+  writeStorage(DISCONNECTED_KEY, null);
+
   emit({ connecting: true, error: null });
   try {
     const [accounts, rawChain] = await Promise.all([
-      activeProvider.request({ method: "eth_requestAccounts" }) as Promise<string[]>,
-      activeProvider.request({ method: "eth_chainId" }) as Promise<string>,
+      target.provider.request({ method: "eth_requestAccounts" }) as Promise<string[]>,
+      target.provider.request({ method: "eth_chainId" }) as Promise<string>,
     ]);
     const cid = parseChainId(rawChain);
     const addr = accounts?.[0] ? (accounts[0].toLowerCase() as `0x${string}`) : null;
-    emit({ address: addr, chainId: cid, wrongChain: cid !== null && cid !== CHAIN_ID, connecting: false });
+    emit({
+      address: addr,
+      chainId: cid,
+      wrongChain: cid !== null && cid !== CHAIN_ID,
+      connecting: false,
+    });
   } catch (err) {
-    emit({ connecting: false, error: err instanceof Error ? err.message : "Wallet connection rejected" });
+    emit({
+      connecting: false,
+      error: err instanceof Error ? err.message : "Wallet connection rejected",
+    });
   }
+}
+
+function disconnectWallet(): void {
+  writeStorage(DISCONNECTED_KEY, "1");
+  emit({
+    address: null,
+    wrongChain: false,
+    connecting: false,
+    error: null,
+  });
 }
 
 async function switchToChain(targetChainId: number = CHAIN_ID): Promise<void> {
@@ -109,9 +232,15 @@ async function switchToChain(targetChainId: number = CHAIN_ID): Promise<void> {
   if (!activeProvider) return;
   const hexChainId = `0x${targetChainId.toString(16)}`;
   try {
-    await activeProvider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hexChainId }] });
+    await activeProvider.request({
+      method: "wallet_switchEthereumChain",
+      params: [{ chainId: hexChainId }],
+    });
   } catch (err: unknown) {
-    const code = typeof err === "object" && err !== null && "code" in err ? (err as { code?: number }).code : undefined;
+    const code =
+      typeof err === "object" && err !== null && "code" in err
+        ? (err as { code?: number }).code
+        : undefined;
     if (code === 4902) {
       const isTestnet = targetChainId === ELYSIUM_TESTNET_CHAIN_ID;
       await activeProvider.request({
@@ -197,6 +326,8 @@ const SERVER_SNAPSHOT: WalletSnapshot = {
   connecting: false,
   error: null,
   walletName: null,
+  walletId: null,
+  wallets: [],
 };
 
 export function useWallet() {
@@ -204,6 +335,7 @@ export function useWallet() {
   return {
     ...state,
     connect: connectWallet,
+    disconnect: disconnectWallet,
     switchChain: () => switchToChain(CHAIN_ID),
     clearError: clearWalletError,
     sendIntent,

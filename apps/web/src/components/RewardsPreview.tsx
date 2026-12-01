@@ -227,7 +227,7 @@ export function RewardsPreview({
 
   return (
     <div
-      className="glass-card-volt card-beam float-slow"
+      className="glass-card-volt card-beam"
       style={{
         padding: "24px",
         display: "grid",
