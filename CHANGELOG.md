@@ -1,13 +1,13 @@
 # SENT Changelog
 
-What shipped on **SENT** ([sentmarkets.xyz](https://sentmarkets.xyz)).  
-Live web view: [sentmarkets.xyz/changelog](https://sentmarkets.xyz/changelog#changelog)
+What shipped on **SENT** ([sentmarkets.com](https://sentmarkets.com)).  
+Live web view: [sentmarkets.com/changelog](https://sentmarkets.com/changelog#changelog)
 
 ---
 
-## 2026-11-30 — Live at `sentmarkets.xyz` & Genesis Launch
+## 2026-11-30 — Live at `sentmarkets.com` & Genesis Launch
 
-- **Production:** Deployed the full 5-service Elysium Mainnet stack (`Postgres`, combined `indexer + worker`, `api`, `realtime`, `web`) with verified TLS certificates on `sentmarkets.xyz`, `api.sentmarkets.xyz`, and `wss://ws.sentmarkets.xyz` (`lagBlocks: 0`).
+- **Production:** Deployed the full 5-service Elysium Mainnet stack (`Postgres`, combined `indexer + worker`, `api`, `realtime`, `web`) with verified TLS certificates on `sentmarkets.com`, `api.sentmarkets.com`, and `wss://ws.sentmarkets.com` (`lagBlocks: 0`).
 - **Genesis Launch:** First mainnet token `$SENTIT` (`FULL SENT`) launched directly into a permanently locked Uniswap V4 pool (`KNTQ` pair), auto-indexed within seconds with live on-chain swaps and candles.
 - **Candle Engine:** Fixed `bucketWindow` argument ordering in `services/worker` so all 6 timeframes (`1m`, `5m`, `15m`, `1h`, `4h`, `1d`) aggregate and backfill deterministically.
 - **Terminal & Modal:** Rebuilt the token header into a compact `3×2` Bento KPI grid, compacted the 8-column `Trades` table for zero clipping, and replaced the post-confirmation modal CTA with a clean `Done` action.

@@ -33,7 +33,7 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
       {
         title: "Native In-App Bridge & All-Asset Swap",
         description:
-          "Bridge cross-chain directly into Elysium (99901) via Relay and swap seamlessly across HYPE, KNTQ, USDC, wNVDAx, wSPYx, EQTSLA, wQQQx, and EQSPCX natively inside sentmarkets.xyz — zero external bridge or DEX tabs.",
+          "Bridge cross-chain directly into Elysium (99901) via Relay and swap seamlessly across HYPE, KNTQ, USDC, wNVDAx, wSPYx, EQTSLA, wQQQx, and EQSPCX natively inside sentmarkets.com — zero external bridge or DEX tabs.",
       },
       {
         title: "24/7 Autonomous Keeper & One-Click Vault Flush",
@@ -99,11 +99,11 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
 const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
     date: "2026-11-30",
-    title: "Live at sentmarkets.xyz & Genesis Launch",
+    title: "Live at sentmarkets.com & Genesis Launch",
     bullets: [
       {
         prefix: "Production:",
-        text: "Deployed the full 5-service Elysium Mainnet stack (Postgres, combined indexer + worker, API, WebSocket gateway, and Next.js web) with verified TLS certificates on sentmarkets.xyz, api.sentmarkets.xyz, and wss://ws.sentmarkets.xyz.",
+        text: "Deployed the full 5-service Elysium Mainnet stack (Postgres, combined indexer + worker, API, WebSocket gateway, and Next.js web) with verified TLS certificates on sentmarkets.com, api.sentmarkets.com, and wss://ws.sentmarkets.com.",
       },
       {
         prefix: "Genesis:",

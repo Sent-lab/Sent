@@ -1,11 +1,11 @@
 <p align="center">
-  <a href="https://sentmarkets.xyz">
+  <a href="https://sentmarkets.com">
     <img src=".github/assets/sent-hero.svg" alt="SENT — Zero-Fee Uniswap V4 Launchpad on Kinetiq Elysium" width="100%" />
   </a>
 </p>
 
 <p align="center">
-  <a href="https://sentmarkets.xyz"><img src="https://img.shields.io/badge/LIVE_APP-sentmarkets.xyz-C6F600?style=for-the-badge&labelColor=0D1216" alt="Live App" /></a>
+  <a href="https://sentmarkets.com"><img src="https://img.shields.io/badge/LIVE_APP-sentmarkets.com-C6F600?style=for-the-badge&labelColor=0D1216" alt="Live App" /></a>
   <a href="https://github.com/Sent-lab/Sent/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Sent-lab/Sent/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=0D1216" alt="CI Status" /></a>
   <a href="https://elysium.kinetiq.xyz/explorer/address/0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7"><img src="https://img.shields.io/badge/ELYSIUM_MAINNET-CHAIN_99901-34D399?style=for-the-badge&labelColor=0D1216" alt="Elysium Mainnet 99901" /></a>
   <a href="https://x.com/sentmarkets"><img src="https://img.shields.io/badge/X-@sentmarkets-FFFFFF?style=for-the-badge&logo=x&logoColor=FFFFFF&labelColor=0D1216" alt="X @sentmarkets" /></a>
@@ -17,12 +17,12 @@
 </p>
 
 <p align="center">
-  <a href="https://sentmarkets.xyz">Launchpad App</a> ·
-  <a href="https://sentmarkets.xyz/create">Launch Studio</a> ·
-  <a href="https://sentmarkets.xyz/explore">Explore Markets</a> ·
-  <a href="https://sentmarkets.xyz/portfolio">Portfolio</a> ·
-  <a href="https://sentmarkets.xyz/changelog">Roadmap &amp; Changelog</a> ·
-  <a href="https://api.sentmarkets.xyz/health">Live API</a> ·
+  <a href="https://sentmarkets.com">Launchpad App</a> ·
+  <a href="https://sentmarkets.com/create">Launch Studio</a> ·
+  <a href="https://sentmarkets.com/explore">Explore Markets</a> ·
+  <a href="https://sentmarkets.com/portfolio">Portfolio</a> ·
+  <a href="https://sentmarkets.com/changelog">Roadmap &amp; Changelog</a> ·
+  <a href="https://api.sentmarkets.com/health">Live API</a> ·
   <a href="https://x.com/sentmarkets">X (@sentmarkets)</a>
 </p>
 
@@ -92,9 +92,9 @@ infra/
   docker/           Multi-service backend & Next.js standalone Dockerfiles + local/public Compose & Caddy SSL configs
   deployment/       Production env templates & Elysium 99901 recovery runbook
 docs/
-  API.md            REST & WebSocket API reference (`api.sentmarkets.xyz` / `ws.sentmarkets.xyz`)
-ROADMAP.md          Public product roadmap (mirrored live at `sentmarkets.xyz/changelog`)
-CHANGELOG.md        Shipped release log (mirrored live at `sentmarkets.xyz/changelog`)
+  API.md            REST & WebSocket API reference (`api.sentmarkets.com` / `ws.sentmarkets.com`)
+ROADMAP.md          Public product roadmap (mirrored live at `sentmarkets.com/changelog`)
+CHANGELOG.md        Shipped release log (mirrored live at `sentmarkets.com/changelog`)
 ```
 
 ---

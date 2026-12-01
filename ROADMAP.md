@@ -1,14 +1,14 @@
 # SENT Roadmap
 
 What we build next on **Kinetiq Elysium (`chainId: 99901`)**.  
-Live web view: [sentmarkets.xyz/changelog](https://sentmarkets.xyz/changelog#roadmap)
+Live web view: [sentmarkets.com/changelog](https://sentmarkets.com/changelog#roadmap)
 
 ---
 
 ## Next — Up now
 
 - **Native In-App Bridge & All-Asset Swap**  
-  Bridge cross-chain directly into Elysium (`99901`) via Relay and swap seamlessly across `HYPE`, `KNTQ`, `USDC`, `wNVDAx`, `wSPYx`, `EQTSLA`, `wQQQx`, and `EQSPCX` natively inside `sentmarkets.xyz` — no bouncing out to external bridge or DEX tabs.
+  Bridge cross-chain directly into Elysium (`99901`) via Relay and swap seamlessly across `HYPE`, `KNTQ`, `USDC`, `wNVDAx`, `wSPYx`, `EQTSLA`, `wQQQx`, and `EQSPCX` natively inside `sentmarkets.com` — no bouncing out to external bridge or DEX tabs.
 - **24/7 Autonomous Keeper & One-Click Vault Flush**  
   Automated MEV-chunked vault execution for Buyback & Burn and 1-hour streaming Stock Dividends, paired with a permissionless `Flush Vault` control directly on every token terminal.
 - **Multi-Quote 2-Hop Buyback Routing**  

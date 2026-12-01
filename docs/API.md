@@ -2,8 +2,8 @@
 
 Canonical public interface for **SENT** on **Kinetiq Elysium Mainnet (`chainId: 99901`)**.
 
-- **REST Base URL:** `https://api.sentmarkets.xyz`
-- **WebSocket URL:** `wss://ws.sentmarkets.xyz`
+- **REST Base URL:** `https://api.sentmarkets.com`
+- **WebSocket URL:** `wss://ws.sentmarkets.com`
 - **Numeric Precision:** Token balances, wei quantities, and `priceWad` fields are serialized as exact base-10 integer strings to prevent JavaScript `2^53` precision loss.
 
 ---
@@ -70,7 +70,7 @@ Returns live `ProtocolFeeVault` accounting across the `50 / 30 / 20` split (`tot
 
 ---
 
-## WebSocket Gateway (`wss://ws.sentmarkets.xyz`)
+## WebSocket Gateway (`wss://ws.sentmarkets.com`)
 
 On connection, the gateway sends an immediate `hello` envelope reporting chain freshness:
 

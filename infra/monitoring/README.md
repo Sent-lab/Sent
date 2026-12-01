@@ -8,11 +8,11 @@ Each backend service exposes structured JSON logs to `stdout` and an internal Pr
 
 | Service | Public Endpoint | Internal Ops Port | Health Check |
 | :--- | :--- | :--- | :--- |
-| **`api`** | `https://api.sentmarkets.xyz` | `8080` (HTTP) | `GET /health` -> `{"ok":true,"chainId":99901,"indexedBlock":"..."}` |
-| **`realtime`** | `wss://ws.sentmarkets.xyz` | `9104` | `GET http://127.0.0.1:9104/healthz` & `/metrics` |
+| **`api`** | `https://api.sentmarkets.com` | `8080` (HTTP) | `GET /health` -> `{"ok":true,"chainId":99901,"indexedBlock":"..."}` |
+| **`realtime`** | `wss://ws.sentmarkets.com` | `9104` | `GET http://127.0.0.1:9104/healthz` & `/metrics` |
 | **`indexer`** | Internal only | `9101` | `GET http://127.0.0.1:9101/healthz` & `/metrics` |
 | **`worker`** | Internal only | `9103` | `GET http://127.0.0.1:9103/healthz` & `/metrics` |
-| **`web`** | `https://sentmarkets.xyz` | `3000` / `$PORT` | `GET /healthz` |
+| **`web`** | `https://sentmarkets.com` | `3000` / `$PORT` | `GET /healthz` |
 
 > Public reverse proxies (Caddy / Railway) intentionally block `/metrics` from external internet traffic.
 

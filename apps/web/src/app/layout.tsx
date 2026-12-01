@@ -23,7 +23,7 @@ const jetbrains = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://sentmarkets.xyz"),
+  metadataBase: new URL("https://sentmarkets.com"),
   title: {
     default: "SENT — Elysium V4 Launchpad",
     template: "%s · SENT",
@@ -35,7 +35,7 @@ export const metadata: Metadata = {
     title: "SENT — Elysium V4 Launchpad",
     description:
       "Zero-fee Uniswap V4 launchpad on Kinetiq Elysium. Permanently locked LP, Buyback & Burn, and on-chain tokenized stock dividends.",
-    url: "https://sentmarkets.xyz",
+    url: "https://sentmarkets.com",
     siteName: "SENT",
     type: "website",
   },

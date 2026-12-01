@@ -18,7 +18,7 @@ If the database ever disagrees with the chain, the chain is authoritative and Po
 **Recovery:**
 1. Verify RPC connectivity and head block height:
    ```bash
-   curl -s https://api.sentmarkets.xyz/health
+   curl -s https://api.sentmarkets.com/health
    ```
 2. The indexer automatically backs off and retries adaptive log chunks (`eth_getLogs`).
 3. Under sustained public traffic, switch `RPC_URL` from the shared public endpoint to a dedicated Conduit Elysium RPC key across `indexer`, `api`, and `realtime`.
@@ -64,7 +64,7 @@ If a deep reorg or schema reset requires rebuilding all indexed tables from scra
 - `services/realtime` listens on PostgreSQL channel `sent_events` and polls chain head every 2s to emit honest `LIVE / SYNCING / DELAYED / STALE` freshness envelopes.
 - If Postgres restarts, restart `realtime` to re-establish the `LISTEN` connection and confirm handshake:
   ```bash
-  node -e "const ws=new WebSocket('wss://ws.sentmarkets.xyz'); ws.onmessage=e=>{console.log(e.data); ws.close();}"
+  node -e "const ws=new WebSocket('wss://ws.sentmarkets.com'); ws.onmessage=e=>{console.log(e.data); ws.close();}"
   ```
 
 ---

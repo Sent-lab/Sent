@@ -27,7 +27,7 @@ export async function generateMetadata({
     openGraph: {
       title: `${title} · SENT`,
       description,
-      url: `https://sentmarkets.xyz/t/${market.token}`,
+      url: `https://sentmarkets.com/t/${market.token}`,
     },
     twitter: {
       card: "summary_large_image",
