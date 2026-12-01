@@ -26,6 +26,46 @@ export const CHAIN_ID = Number(process.env.NEXT_PUBLIC_CHAIN_ID || ELYSIUM_MAINN
 
 export type ReceiptStatus = "confirmed" | "reverted" | "timeout";
 
+/** Extracts readable messages from MetaMask/EIP-1193 plain error objects (not instanceof Error). */
+export function formatWalletError(err: unknown, fallback = "Transaction failed"): string {
+  if (err === null || err === undefined) return fallback;
+  if (typeof err === "string" && err.trim()) return err.trim();
+  if (typeof err === "object") {
+    const e = err as {
+      code?: unknown;
+      shortMessage?: unknown;
+      message?: unknown;
+      data?: { message?: unknown; originalError?: { message?: unknown } };
+    };
+    if (e.code === 4001) return "Rejected in wallet.";
+    if (e.code === -32002) return "Wallet request already pending — open MetaMask to confirm.";
+    const nested =
+      typeof e.data?.originalError?.message === "string"
+        ? e.data.originalError.message
+        : typeof e.data?.message === "string"
+          ? e.data.message
+          : typeof e.shortMessage === "string"
+            ? e.shortMessage
+            : typeof e.message === "string"
+              ? e.message
+              : "";
+    if (nested) {
+      const lower = nested.toLowerCase();
+      if (lower.includes("rate limit") || lower.includes("429")) {
+        return "Elysium RPC rate limit hit — wait 2s and click Confirm & Sign again.";
+      }
+      if (lower.includes("nonce too low")) {
+        return "Wallet nonce out of sync — retry in 1s.";
+      }
+      if (lower.includes("user rejected") || lower.includes("user denied")) {
+        return "Rejected in wallet.";
+      }
+      return nested.length > 180 ? `${nested.slice(0, 180)}…` : nested;
+    }
+  }
+  return fallback;
+}
+
 export interface WalletOption {
   readonly id: string;
   readonly name: string;
@@ -307,7 +347,7 @@ async function waitForReceipt(txHash: `0x${string}`, timeoutMs = 30_000): Promis
     } catch {
       // Transient RPC poll error — keep polling until deadline
     }
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 1_000));
   }
   return "timeout";
 }

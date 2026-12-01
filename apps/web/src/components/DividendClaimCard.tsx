@@ -1,14 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { JSX } from "react";
-import { createPublicClient, erc20Abi, formatUnits, http } from "viem";
-import {
-  ELYSIUM_MAINNET_RPC,
-  ELYSIUM_TESTNET_CHAIN_ID,
-  ELYSIUM_TESTNET_RPC,
-  findCuratedAsset,
-} from "@sent/config";
+import { erc20Abi, formatUnits } from "viem";
+import { findCuratedAsset } from "@sent/config";
 import {
   sentFactoryAbi,
   sentHookAbi,
@@ -24,7 +19,8 @@ import {
   type TransactionIntent,
 } from "@sent/sdk";
 import type { AppConfig, MarketView } from "../lib/api.ts";
-import { useWallet } from "../lib/wallet.ts";
+import { getElysiumPublicClient } from "../lib/rpc.ts";
+import { formatWalletError, useWallet } from "../lib/wallet.ts";
 import { ReviewCalldataModal } from "./ReviewCalldataModal.tsx";
 
 interface Props {
@@ -90,9 +86,7 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
   const rewardMeta = findCuratedAsset(market.rewardToken);
   const rewardDec = rewardMeta?.decimals ?? market.quoteDecimals;
 
-  const rpcUrl =
-    config.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
-  const client = useMemo(() => createPublicClient({ transport: http(rpcUrl) }), [rpcUrl]);
+  const client = getElysiumPublicClient(config.chainId);
 
   // 1-second UI tick for active 1h stream countdown & live interpolated holder accrual
   useEffect(() => {
@@ -197,7 +191,7 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
     };
 
     void refresh();
-    const timer = setInterval(() => void refresh(), 5_000);
+    const timer = setInterval(() => void refresh(), 15_000);
     return () => {
       alive = false;
       clearInterval(timer);
@@ -380,9 +374,7 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
         }),
       );
     } catch (err: unknown) {
-      setFlushError(
-        err instanceof Error ? err.message : "Failed to quote MEV-protected flush output.",
-      );
+      setFlushError(formatWalletError(err, "Failed to quote MEV-protected flush output."));
     } finally {
       setQuotingFlush(false);
     }

@@ -3,12 +3,9 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, JSX, KeyboardEvent } from "react";
-import { createPublicClient, erc20Abi, formatUnits, http, parseUnits, stringToHex } from "viem";
+import { erc20Abi, formatUnits, parseUnits, stringToHex } from "viem";
 import {
   CURATED_QUOTES_99901,
-  ELYSIUM_MAINNET_RPC,
-  ELYSIUM_TESTNET_CHAIN_ID,
-  ELYSIUM_TESTNET_RPC,
   NATIVE_HYPE_ADDRESS,
   RELAY_BRIDGE_URL,
   STOCK_REWARDS_99901,
@@ -25,6 +22,7 @@ import {
 } from "../lib/api.ts";
 import { truncateHash } from "../lib/format.ts";
 import { encodeTokenMetadata } from "../lib/metadata.ts";
+import { getElysiumPublicClient } from "../lib/rpc.ts";
 import { useWallet } from "../lib/wallet.ts";
 import { ReviewCalldataModal } from "./ReviewCalldataModal.tsx";
 
@@ -541,8 +539,7 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
     }
     let cancelled = false;
     setBalanceLoading(true);
-    const rpcUrl = appConfig.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
-    const client = createPublicClient({ transport: http(rpcUrl) });
+    const client = getElysiumPublicClient(appConfig.chainId);
     const factory = appConfig.contracts.factory;
 
     void Promise.all([

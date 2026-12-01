@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { JSX } from "react";
 import type { TransactionIntent } from "@sent/sdk";
 import { truncateAddress, truncateHash } from "../lib/format.ts";
-import { useWallet } from "../lib/wallet.ts";
+import { formatWalletError, useWallet } from "../lib/wallet.ts";
 
 interface Props {
   readonly intent: TransactionIntent | null;
@@ -80,7 +80,7 @@ export function ReviewCalldataModal({ intent, onClose, onSuccess }: Props): JSX.
       }
     } catch (err) {
       setTxStatus("idle");
-      setError(err instanceof Error ? err.message : "Transaction rejected");
+      setError(formatWalletError(err, "Transaction failed — retry in wallet."));
     }
   };
 

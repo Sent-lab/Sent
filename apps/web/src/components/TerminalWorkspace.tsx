@@ -2,12 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
-import { createPublicClient, erc20Abi, formatUnits, http } from "viem";
+import { erc20Abi, formatUnits } from "viem";
 import {
   DEAD_ADDRESS,
-  ELYSIUM_MAINNET_RPC,
-  ELYSIUM_TESTNET_CHAIN_ID,
-  ELYSIUM_TESTNET_RPC,
   PROTOCOL_CONSTANTS,
   UNISWAP_V4_99901,
   findCuratedAsset,
@@ -29,6 +26,7 @@ import { formatRelativeTime, truncateAddress, truncateHash } from "../lib/format
 import { mergeLiveTradesIntoCandles } from "../lib/chart-scale.ts";
 import { useLive } from "../lib/live.ts";
 import { parseTokenMetadata } from "../lib/metadata.ts";
+import { getElysiumPublicClient } from "../lib/rpc.ts";
 import { useWatchlist } from "../lib/watchlist.ts";
 import { Chart, TIMEFRAMES, type Candle } from "./Chart.tsx";
 import { DividendClaimCard } from "./DividendClaimCard.tsx";
@@ -227,8 +225,7 @@ export function TerminalWorkspace({
     setSupplyLoading(true);
     setSupplyError(false);
 
-    const rpcUrl = config.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
-    const client = createPublicClient({ transport: http(rpcUrl) });
+    const client = getElysiumPublicClient(config.chainId);
 
     void Promise.all([
       client.readContract({

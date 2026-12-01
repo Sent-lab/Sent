@@ -2,11 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
-import { createPublicClient, erc20Abi, formatUnits, http, parseUnits } from "viem";
+import { erc20Abi, formatUnits, parseUnits } from "viem";
 import {
-  ELYSIUM_MAINNET_RPC,
-  ELYSIUM_TESTNET_CHAIN_ID,
-  ELYSIUM_TESTNET_RPC,
   NATIVE_HYPE_ADDRESS,
   RELAY_BRIDGE_URL,
   findCuratedAsset,
@@ -20,7 +17,8 @@ import {
   type MarketView,
   type PriceSnapshot,
 } from "../lib/api.ts";
-import { useWallet } from "../lib/wallet.ts";
+import { getElysiumPublicClient } from "../lib/rpc.ts";
+import { formatWalletError, useWallet } from "../lib/wallet.ts";
 import { ReviewCalldataModal } from "./ReviewCalldataModal.tsx";
 
 interface Props {
@@ -154,8 +152,7 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
       return;
     }
 
-    const rpcUrl = config.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
-    const client = createPublicClient({ transport: http(rpcUrl) });
+    const client = getElysiumPublicClient(config.chainId);
     const router = config.contracts.router;
     let alive = true;
 
@@ -207,7 +204,7 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
     };
 
     void fetchBalances();
-    const timer = setInterval(() => void fetchBalances(), 10_000);
+    const timer = setInterval(() => void fetchBalances(), 20_000);
     return () => {
       alive = false;
       clearInterval(timer);
@@ -243,8 +240,7 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
     setQuoting(true);
     setQuoteError(false);
     const timer = setTimeout(() => {
-      const rpcUrl = config.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
-      const client = createPublicClient({ transport: http(rpcUrl) });
+      const client = getElysiumPublicClient(config.chainId);
       void client
         .simulateContract({
           address: router,
@@ -451,7 +447,7 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
       }
     } catch (err: unknown) {
       setInstantStatus(null);
-      setError(err instanceof Error ? err.message : "Transaction rejected.");
+      setError(formatWalletError(err, "Transaction failed — retry in wallet."));
     }
   };
 
