@@ -203,7 +203,7 @@ export const SENT_DEPLOYMENTS: Record<number, SentDeployment> = {
     router: "0x68cB326A82eEaf9C2bB0d17F8Bb44110A906CD7D",
     protocolFeeVault: "0x0B2cDEE782bBea1e812c50a23567C430F9067246",
     vaultImplementation: "0xf6347859cC23ccdc8cDB5761E0CEC25A05B2102D",
-    sentToken: null,
+    sentToken: "0xe9cc9A411c17596d5e0565928e0150dB1e60BaA3",
   },
   [ELYSIUM_TESTNET_CHAIN_ID]: {
     chainId: ELYSIUM_TESTNET_CHAIN_ID,

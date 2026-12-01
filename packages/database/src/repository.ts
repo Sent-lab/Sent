@@ -531,8 +531,8 @@ export async function listVaultEvents(db: Db, poolId: string, limit = 60): Promi
   }));
 }
 
-export async function getFlywheelSummary(db: Db): Promise<FlywheelSummary> {
-  const [row, byQuoteRows] = await Promise.all([
+export async function getFlywheelSummary(db: Db, sentTokenAddress?: string | null): Promise<FlywheelSummary> {
+  const [row, byQuoteRows, sentVaultRow] = await Promise.all([
     db.queryOne<Record<string, unknown>>(
       `SELECT
          COALESCE(SUM(CASE WHEN kind = 'SENT_BURNED' THEN amount_b ELSE 0 END), 0)::TEXT AS total_sent_burned,
@@ -554,6 +554,16 @@ export async function getFlywheelSummary(db: Db): Promise<FlywheelSummary> {
        GROUP BY quote
        ORDER BY quote ASC`,
     ),
+    sentTokenAddress
+      ? db.queryOne<Record<string, unknown>>(
+          `SELECT
+             COALESCE(m.total_burned, 0)::TEXT AS vault_sent_burned,
+             COALESCE((SELECT COUNT(*) FROM vault_events v WHERE v.pool_id = m.pool_id AND v.kind = 'BUYBACK_BURN'), 0)::TEXT AS vault_burn_events
+           FROM markets m
+           WHERE m.token = $1`,
+          [toBytes(sentTokenAddress)],
+        )
+      : Promise.resolve(null),
   ]);
   const byQuote: FlywheelQuoteTotals[] = byQuoteRows.map((r) => {
     const buybackQuote = big(r.buyback_quote, "buyback_quote");
@@ -567,22 +577,24 @@ export async function getFlywheelSummary(db: Db): Promise<FlywheelSummary> {
       treasuryQuote: big(r.treasury_quote, "treasury_quote"),
     };
   });
+  const vaultBurned = sentVaultRow ? big(sentVaultRow.vault_sent_burned, "vault_sent_burned") : 0n;
+  const vaultBurnEvents = sentVaultRow ? Number(sentVaultRow.vault_burn_events) : 0;
   if (row === null) {
     return {
-      totalSentBurned: 0n,
+      totalSentBurned: vaultBurned,
       totalBuybackQuote: 0n,
       totalMarketingQuote: 0n,
       totalTreasuryQuote: 0n,
-      burnEvents: 0,
+      burnEvents: vaultBurnEvents,
       byQuote,
     };
   }
   return {
-    totalSentBurned: big(row.total_sent_burned, "total_sent_burned"),
+    totalSentBurned: big(row.total_sent_burned, "total_sent_burned") + vaultBurned,
     totalBuybackQuote: big(row.total_buyback_quote, "total_buyback_quote"),
     totalMarketingQuote: big(row.total_marketing_quote, "total_marketing_quote"),
     totalTreasuryQuote: big(row.total_treasury_quote, "total_treasury_quote"),
-    burnEvents: Number(row.burn_events),
+    burnEvents: Number(row.burn_events) + vaultBurnEvents,
     byQuote,
   };
 }

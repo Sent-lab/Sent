@@ -3,6 +3,7 @@
  */
 
 import Fastify, { type FastifyInstance } from "fastify";
+import { SENT_DEPLOYMENTS } from "@sent/config";
 import {
   Database,
   getCursor,
@@ -286,7 +287,8 @@ export async function createServer(db: Database, config: ServerConfig): Promise<
   });
 
   app.get("/v1/flywheel", async () => {
-    const summary = await getFlywheelSummary(db);
+    const sentToken = SENT_DEPLOYMENTS[config.chainId]?.sentToken ?? null;
+    const summary = await getFlywheelSummary(db, sentToken);
     return formatFlywheelView(summary);
   });
 
