@@ -47,6 +47,16 @@ interface CreatorWalletRow {
   readonly sharePct: string;
 }
 
+function generateFreshSalt(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const buf = new Uint32Array(2);
+    crypto.getRandomValues(buf);
+    const hex = `${buf[0]!.toString(36)}${buf[1]!.toString(36)}`.toUpperCase().slice(0, 8);
+    return `SENT-${hex}`;
+  }
+  return `SENT-${Date.now().toString(36).toUpperCase()}`;
+}
+
 function utf8ByteLength(value: string): number {
   return UTF8_ENCODER.encode(value).length;
 }
@@ -476,7 +486,12 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
   const [holderPct, setHolderPct] = useState<number>(boot.holderPct);
   const [rewardAddr, setRewardAddr] = useState<`0x${string}`>(() => resolveRewardAddress(boot.rewardSymbol));
   const [showAdvanced, setShowAdvanced] = useState<boolean>(boot.openAdvanced);
-  const [saltText, setSaltText] = useState("SENT");
+  const [saltText, setSaltText] = useState("");
+
+  // Assign a unique CREATE2 salt per session client-side so repeat launches from the same wallet never collide
+  useEffect(() => {
+    setSaltText((prev) => (prev.trim() === "" ? generateFreshSalt() : prev));
+  }, []);
 
   // Multi-wallet creator fee split (up to 5 recipients; collapsed solo mode by default)
   const [showMultiCreator, setShowMultiCreator] = useState(false);
@@ -849,7 +864,7 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
     }
     const devBuyWei = parsedBuy.value;
 
-    const clampedSalt = clampUtf8Bytes(saltText.trim() || "SENT", 32);
+    const clampedSalt = clampUtf8Bytes(saltText.trim() || generateFreshSalt(), 32);
     if (utf8ByteLength(clampedSalt) > 32) {
       setFormError("Salt tag must be 32 UTF-8 bytes or fewer.");
       return;
@@ -2757,7 +2772,7 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
         onSuccess={(txHash) => {
           setBalanceTick((n) => n + 1);
           if (intent?.kind === "LAUNCH") {
-            setSaltText(`SENT-${Math.floor(Date.now() % 10000)}`);
+            setSaltText(generateFreshSalt());
             setLaunchSuccessHash(txHash);
           }
         }}
