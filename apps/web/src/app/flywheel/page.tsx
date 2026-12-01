@@ -47,6 +47,7 @@ function summarizeFlywheelUsd(
   if (!byQuote || byQuote.length === 0) return { usd: 0, breakdown: "Multi-quote native accrual" };
   let totalUsd = 0;
   let pricedAny = false;
+  let unpricedAny = false;
   const parts: string[] = [];
   for (const row of byQuote) {
     const raw = safeBigInt(row[field]);
@@ -57,11 +58,14 @@ function summarizeFlywheelUsd(
     if (px !== null) {
       totalUsd += qty * px;
       pricedAny = true;
+    } else {
+      unpricedAny = true;
     }
   }
+  if (parts.length === 0) return { usd: 0, breakdown: "Multi-quote native accrual" };
   return {
-    usd: pricedAny ? totalUsd : null,
-    breakdown: parts.length > 0 ? parts.join(" · ") : "Multi-quote native accrual",
+    usd: pricedAny && !unpricedAny ? totalUsd : null,
+    breakdown: parts.join(" · "),
   };
 }
 

@@ -305,12 +305,25 @@ export function buildFlushVaultIntent(input: {
   readonly vault: `0x${string}`;
   readonly minBuybackOut: bigint;
   readonly minRewardOut: bigint;
+  readonly tokenSymbol?: string;
+  readonly rewardSymbol?: string;
+  readonly rewardDecimals?: number;
 }): TransactionIntent {
   const data = encodeFunctionData({
     abi: sentVaultAbi,
     functionName: "flush",
     args: [input.minBuybackOut, input.minRewardOut],
   });
+
+  const buybackDisplay =
+    input.minBuybackOut > 0n
+      ? `${formatUnits(input.minBuybackOut, 18)}${input.tokenSymbol ? ` $${input.tokenSymbol}` : ""}`
+      : "0";
+  const rewardDecimals = input.rewardDecimals ?? 18;
+  const rewardDisplay =
+    input.minRewardOut > 0n
+      ? `${formatUnits(input.minRewardOut, rewardDecimals)}${input.rewardSymbol ? ` ${input.rewardSymbol}` : ""}`
+      : "0";
 
   return {
     kind: "FLUSH_VAULT",
@@ -320,8 +333,8 @@ export function buildFlushVaultIntent(input: {
       summary: "Flush Vault Fees (Split / Burn / Stream Dividends)",
       rows: [
         { label: "Vault", value: input.vault },
-        { label: "Min Buyback Out", value: input.minBuybackOut.toString() },
-        { label: "Min Reward Out", value: input.minRewardOut.toString() },
+        { label: "Min Buyback Out", value: buybackDisplay },
+        { label: "Min Reward Out", value: rewardDisplay },
       ],
     },
   };
@@ -390,6 +403,9 @@ export function buildExecuteSentBuybackIntent(input: {
     functionName: "executeSentBuyback",
     args: [input.quote, input.amountIn, input.minSentOut],
   });
+  const quoteMeta = findCuratedAsset(input.quote);
+  const quoteDecimals = quoteMeta?.decimals ?? 18;
+  const quoteSymbol = quoteMeta?.symbol ?? "QUOTE";
 
   return {
     kind: "EXECUTE_SENT_BUYBACK",
@@ -398,8 +414,8 @@ export function buildExecuteSentBuybackIntent(input: {
       kind: "EXECUTE_SENT_BUYBACK",
       summary: "Execute $SENT Protocol Buyback & Burn",
       rows: [
-        { label: "Spend Quote", value: input.amountIn.toString() },
-        { label: "Min $SENT Burned", value: input.minSentOut.toString(), emphasis: "accent" },
+        { label: "Spend Quote", value: `${formatUnits(input.amountIn, quoteDecimals)} ${quoteSymbol}` },
+        { label: "Min $SENT Burned", value: `${formatUnits(input.minSentOut, 18)} $SENT`, emphasis: "accent" },
       ],
     },
   };

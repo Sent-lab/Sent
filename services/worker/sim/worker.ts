@@ -340,6 +340,7 @@ section("Keeper USD thresholds, chunk caps, and slippage math");
   // Slippage guard never returns 0 when quoted > 0
   check("150 bps slippage on 10_000 yields 9_850", computeMinOut(10_000n, 150) === 9_850n);
   check("dust quote clamps minOut to 1", computeMinOut(1n, 150) === 1n);
+  check("minFlushUsd=0 yields 0n threshold", computeFlushThresholdWei(18, 25, 0, 10n ** 16n) === 0n);
 }
 
 console.log(failures === 0 ? "\nworker: all checks passed" : `\nworker: ${failures} FAILED`);

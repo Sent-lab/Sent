@@ -192,60 +192,72 @@ export interface PriceSnapshot {
 
 let cachedPrices: PriceSnapshot | null = null;
 let lastPriceFetchMs = 0;
+let inFlightPrices: Promise<PriceSnapshot> | null = null;
 const PRICE_TTL_MS = 30_000;
+const PRICE_ERROR_BACKOFF_MS = 5_000;
 
 /**
  * Fetches live USD spot mid-prices for all curated Elysium quotes/stocks from HyperCore (`allMids`).
- * Cached for 30s in-memory; fails softly to last known values or USDC=$1 so API never stalls.
+ * Cached for 30s in-memory with single-flight coalescing; fails softly so API never stalls.
  */
 export async function getLiveAssetPrices(): Promise<PriceSnapshot> {
   const now = Date.now();
   if (cachedPrices !== null && now - lastPriceFetchMs < PRICE_TTL_MS) {
     return cachedPrices;
   }
+  if (inFlightPrices !== null) return inFlightPrices;
 
-  const byAddress: Record<string, number> = {};
-  const bySymbol: Record<string, number> = {};
+  inFlightPrices = (async () => {
+    const byAddress: Record<string, number> = {};
+    const bySymbol: Record<string, number> = {};
 
-  for (const asset of CURATED_QUOTES_99901) {
-    if (asset.kind === "stable") {
-      byAddress[asset.address.toLowerCase()] = 1;
-      bySymbol[asset.symbol] = 1;
+    for (const asset of CURATED_QUOTES_99901) {
+      if (asset.kind === "stable") {
+        byAddress[asset.address.toLowerCase()] = 1;
+        bySymbol[asset.symbol] = 1;
+      }
     }
-  }
 
-  try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4_000);
-    const res = await fetch("https://api.hyperliquid.xyz/info", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type: "allMids" }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+    try {
+      const res = await fetch("https://api.hyperliquid.xyz/info", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "allMids" }),
+        signal: controller.signal,
+      });
 
-    if (res.ok) {
-      const mids = (await res.json()) as Record<string, string>;
-      for (const asset of CURATED_QUOTES_99901) {
-        if (asset.hypercoreMarket && mids[asset.hypercoreMarket]) {
-          const px = Number(mids[asset.hypercoreMarket]);
-          if (Number.isFinite(px) && px > 0) {
-            byAddress[asset.address.toLowerCase()] = px;
-            bySymbol[asset.symbol] = px;
+      if (res.ok) {
+        const mids = (await res.json()) as Record<string, string>;
+        for (const asset of CURATED_QUOTES_99901) {
+          if (asset.hypercoreMarket && mids[asset.hypercoreMarket]) {
+            const px = Number(mids[asset.hypercoreMarket]);
+            if (Number.isFinite(px) && px > 0) {
+              byAddress[asset.address.toLowerCase()] = px;
+              bySymbol[asset.symbol] = px;
+            }
           }
         }
+        cachedPrices = { updatedAt: Math.floor(now / 1000), byAddress, bySymbol };
+        lastPriceFetchMs = now;
+        return cachedPrices;
       }
-      cachedPrices = { updatedAt: Math.floor(now / 1000), byAddress, bySymbol };
-      lastPriceFetchMs = now;
-      return cachedPrices;
+    } catch {
+      // Graceful fallback to last cached snapshot
+    } finally {
+      clearTimeout(timer);
     }
-  } catch {
-    // Graceful fallback to last cached snapshot
-  }
 
-  if (cachedPrices !== null) return cachedPrices;
-  return { updatedAt: Math.floor(now / 1000), byAddress, bySymbol };
+    // Back off retries for 5s on HyperCore outage so traffic doesn't stall 4s per request
+    lastPriceFetchMs = now - PRICE_TTL_MS + PRICE_ERROR_BACKOFF_MS;
+    if (cachedPrices !== null) return cachedPrices;
+    return { updatedAt: Math.floor(now / 1000), byAddress, bySymbol };
+  })().finally(() => {
+    inFlightPrices = null;
+  });
+
+  return inFlightPrices;
 }
 
 export function formatFlywheelView(summary: FlywheelSummary) {
@@ -267,6 +279,8 @@ export function formatFlywheelView(summary: FlywheelSummary) {
         symbol: meta?.symbol ?? "QUOTE",
         decimals: meta?.decimals ?? 18,
         buybackQuote: q.buybackQuote.toString(),
+        buybackSpentQuote: (q.buybackSpentQuote ?? 0n).toString(),
+        pendingBuybackQuote: (q.pendingBuybackQuote ?? q.buybackQuote).toString(),
         marketingQuote: q.marketingQuote.toString(),
         treasuryQuote: q.treasuryQuote.toString(),
       };
@@ -287,27 +301,44 @@ export interface ParsedMarketMetadata {
 }
 
 const DATA_IMAGE_RE = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i;
+const CONTROL_OR_SPACE_RE = /[\r\n\x00-\x1f\x7f\s]/;
+const SAFE_IPFS_PATH_RE = /^[A-Za-z0-9._/-]+$/;
 
 function safeHttpLink(val: unknown): string | null {
   if (typeof val !== "string") return null;
   const t = val.trim();
-  if (t.startsWith("https://") || t.startsWith("http://")) return t;
-  return null;
+  if (!t || CONTROL_OR_SPACE_RE.test(t)) return null;
+  try {
+    const parsed = new URL(t);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function safeIpfsCid(raw: string): string | null {
+  const cid = raw.slice("ipfs://".length).replace(/^\/+/, "");
+  if (!cid || cid.includes("..") || !SAFE_IPFS_PATH_RE.test(cid)) return null;
+  return cid;
 }
 
 function safeImageSource(val: unknown): string | null {
   if (typeof val !== "string") return null;
   const t = val.trim();
   if (!t) return null;
-  if (
-    t.startsWith("https://") ||
-    t.startsWith("http://") ||
-    t.startsWith("ipfs://") ||
-    DATA_IMAGE_RE.test(t)
-  ) {
-    return t;
+  if (DATA_IMAGE_RE.test(t)) return t;
+  if (t.startsWith("ipfs://")) {
+    const cid = safeIpfsCid(t);
+    return cid !== null ? `ipfs://${cid}` : null;
   }
-  return null;
+  return safeHttpLink(t);
+}
+
+/** Fast check whether a market metadataUri carries a valid image without allocating a decoded Buffer. */
+export function hasMarketImage(metadataUri: string): boolean {
+  const { image } = parseMarketMetadataUri(metadataUri);
+  return image !== null;
 }
 
 export function parseMarketMetadataUri(uri: string | null | undefined): ParsedMarketMetadata {
@@ -384,12 +415,13 @@ export function decodeMarketImage(metadataUri: string): DecodedMarketImage | nul
     return { kind: "buffer", contentType, body };
   }
   if (image.startsWith("ipfs://")) {
-    const cid = image.slice("ipfs://".length).replace(/^\/+/, "");
+    const cid = safeIpfsCid(image);
     if (!cid) return null;
     return { kind: "redirect", url: `https://ipfs.io/ipfs/${cid}` };
   }
-  if (image.startsWith("https://") || image.startsWith("http://")) {
-    return { kind: "redirect", url: image };
+  const safeUrl = safeHttpLink(image);
+  if (safeUrl !== null) {
+    return { kind: "redirect", url: safeUrl };
   }
   return null;
 }
@@ -398,7 +430,7 @@ export function buildMarketMetadataJson(market: MarketRow, chainId: number, apiB
   const parsed = parseMarketMetadataUri(market.metadataUri);
   const quoteMeta = findCuratedAsset(market.quote);
   const rewardMeta = findCuratedAsset(market.rewardToken);
-  const hasImage = decodeMarketImage(market.metadataUri) !== null;
+  const hasImage = hasMarketImage(market.metadataUri);
   const imageUrl = hasImage ? `${apiBaseUrl}/v1/markets/${market.token}/image` : null;
 
   return {
@@ -435,7 +467,7 @@ export function buildTokenList(markets: readonly MarketRow[], chainId: number, a
     logoURI: "https://sentmarkets.com/opengraph-image.png",
     keywords: ["sent", "elysium", "kinetiq", "uniswap-v4", "launchpad"],
     tokens: markets.map((m) => {
-      const hasImage = decodeMarketImage(m.metadataUri) !== null;
+      const hasImage = hasMarketImage(m.metadataUri);
       return {
         chainId,
         address: m.token,
@@ -450,14 +482,16 @@ export function buildTokenList(markets: readonly MarketRow[], chainId: number, a
 
 export function formatDexScreenerAsset(address: string, market: MarketRow | null) {
   if (market !== null) {
+    const totalWei = PROTOCOL_CONSTANTS.totalSupplyWei;
+    const circulatingWei = market.totalBurned < totalWei ? totalWei - market.totalBurned : 0n;
     return {
       asset: {
         id: market.token.toLowerCase(),
         name: market.name,
         symbol: market.symbol,
         decimals: 18,
-        totalSupply: "1000000000",
-        circulatingSupply: "1000000000",
+        totalSupply: formatUnits(totalWei, 18),
+        circulatingSupply: formatUnits(circulatingWei, 18),
       },
     };
   }

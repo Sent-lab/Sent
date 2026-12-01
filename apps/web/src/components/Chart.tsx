@@ -116,6 +116,8 @@ export function Chart({
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const lastIntervalRef = useRef<number>(intervalSeconds);
+  const hadBarsRef = useRef<boolean>(false);
 
   const [mode, setMode] = useState<PriceMode>("PRICE");
   const [unit, setUnit] = useState<CurrencyUnit>(quoteUsd !== null && quoteUsd > 0 ? "USD" : "QUOTE");
@@ -218,6 +220,17 @@ export function Chart({
       borderDownColor: "#fb7185",
       wickUpColor: "#34d399",
       wickDownColor: "#fb7185",
+      autoscaleInfoProvider: (original: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
+        const res = original();
+        if (!res || !res.priceRange) return res;
+        const { minValue, maxValue } = res.priceRange;
+        // Pad flat single-bar launch candles so right-axis never collapses to duplicate labels
+        if (minValue === maxValue && minValue > 0) {
+          const pad = minValue * 0.05;
+          return { priceRange: { minValue: Math.max(0, minValue - pad), maxValue: maxValue + pad } };
+        }
+        return res;
+      },
       priceFormat: {
         type: "custom",
         minMove: 1e-12,
@@ -262,15 +275,20 @@ export function Chart({
     };
   }, []);
 
-  // Update axis formatter when USD/QUOTE or Price/MC changes
+  // Update axis formatter and magnitude-calibrated minMove when scale/unit/data changes
   useEffect(() => {
     const candleSeries = candleSeriesRef.current;
     const chart = chartRef.current;
     if (!candleSeries || !chart) return;
+    const sample = seriesData.ohlc[seriesData.ohlc.length - 1]?.close ?? 0;
+    const dynamicMinMove =
+      sample > 0 && Number.isFinite(sample)
+        ? Math.min(0.01, Math.max(1e-12, 10 ** Math.floor(Math.log10(sample) - 4)))
+        : 1e-12;
     candleSeries.applyOptions({
       priceFormat: {
         type: "custom",
-        minMove: 1e-12,
+        minMove: dynamicMinMove,
         formatter: (price: number) => formatChartNumber(price, valuePrefix),
       },
     });
@@ -279,9 +297,14 @@ export function Chart({
         priceFormatter: (price: number) => formatChartNumber(price, valuePrefix),
       },
     });
-  }, [valuePrefix]);
+  }, [valuePrefix, seriesData.ohlc]);
 
-  // Push OHLCV series data cleanly
+  // Reset hover crosshair on timeframe switch so HUD never goes blank
+  useEffect(() => {
+    setHoveredTime(null);
+  }, [intervalSeconds]);
+
+  // Push OHLCV series data cleanly; only refit viewport on timeframe switch or 0 -> >0 bars
   useEffect(() => {
     const candleSeries = candleSeriesRef.current;
     const volumeSeries = volumeSeriesRef.current;
@@ -290,15 +313,27 @@ export function Chart({
 
     candleSeries.setData(seriesData.ohlc);
     volumeSeries.setData(showVolume ? seriesData.vol : []);
-    if (seriesData.ohlc.length > 0) {
+    const hasBars = seriesData.ohlc.length > 0;
+    const intervalChanged = lastIntervalRef.current !== intervalSeconds;
+    if (hasBars && (!hadBarsRef.current || intervalChanged)) {
       chart.timeScale().fitContent();
     }
+    hadBarsRef.current = hasBars;
+    lastIntervalRef.current = intervalSeconds;
   }, [seriesData, showVolume, intervalSeconds]);
+
+  const latestValidCandle = useMemo(() => {
+    const lastOhlc = seriesData.ohlc[seriesData.ohlc.length - 1];
+    if (lastOhlc && typeof lastOhlc.time === "number") {
+      return candleByTime.get(lastOhlc.time) ?? null;
+    }
+    return candles.length > 0 ? candles[candles.length - 1] ?? null : null;
+  }, [seriesData.ohlc, candleByTime, candles]);
 
   const activeCandle =
     hoveredTime !== null
-      ? candleByTime.get(hoveredTime)
-      : candles[candles.length - 1];
+      ? candleByTime.get(hoveredTime) ?? latestValidCandle
+      : latestValidCandle;
 
   const activeDisplay = useMemo(() => {
     if (!activeCandle) return null;

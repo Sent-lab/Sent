@@ -5,6 +5,7 @@ import {
   buildMarketMetadataJson,
   buildTokenList,
   decodeMarketImage,
+  formatDexScreenerAsset,
   formatDexScreenerPair,
   formatDexScreenerSwapEvent,
   formatFlywheelView,
@@ -155,5 +156,13 @@ const dexEv = formatDexScreenerSwapEvent({
 });
 assert.equal(dexEv.asset0In, "2");
 assert.equal(dexEv.asset1Out, "100000");
+
+// Malformed URLs & path traversal in metadataUri are rejected cleanly without 500s
+assert.equal(decodeMarketImage(JSON.stringify({ image: "https://evil.test/foo\r\nSet-Cookie: x=1" })), null);
+assert.equal(decodeMarketImage("ipfs://../secret"), null);
+assert.equal(decodeMarketImage("ipfs://QmValidCid123")?.kind, "redirect");
+// Circulating supply subtracts burned tokens (1B - 1000 = 999999000)
+const dexAsset = formatDexScreenerAsset(sampleMarketRow.token, sampleMarketRow);
+assert.equal(dexAsset?.asset.circulatingSupply, "999999000");
 
 console.log("sim:api PASS (Elysium 99901 handlers verified)");

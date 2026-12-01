@@ -43,6 +43,7 @@ async function main(): Promise<void> {
 
   // Optional MEV-safe auto-flush & $SENT buyback loop when chain addresses are configured
   let keeperTimer: NodeJS.Timeout | undefined;
+  let keeperBusy = false;
   if (
     process.env.RPC_URL &&
     process.env.FACTORY_ADDRESS &&
@@ -51,31 +52,38 @@ async function main(): Promise<void> {
   ) {
     const chain = chainEnv();
     keeperTimer = setInterval(() => {
-      void runKeeperTick(db, {
-        rpcUrl: chain.rpcUrl,
-        chainId: chain.chainId,
-        factory: chain.factory,
-        hook: chain.hook,
-        protocolFeeVault: chain.protocolFeeVault,
-        router: chain.router,
-        privateKey: keeper.privateKey,
-        maxSlippageBps: keeper.maxSlippageBps,
-        minFlushQuoteWei: keeper.minFlushQuoteWei,
-        minFlushUsd: keeper.minFlushUsd,
-      }).catch((err: unknown) => {
-        log.error("keeper_tick_failed", { error: err instanceof Error ? err.message : String(err) });
-      });
+      if (keeperBusy) return;
+      keeperBusy = true;
+      void runKeeperTick(
+        db,
+        {
+          rpcUrl: chain.rpcUrl,
+          chainId: chain.chainId,
+          factory: chain.factory,
+          hook: chain.hook,
+          protocolFeeVault: chain.protocolFeeVault,
+          router: chain.router,
+          privateKey: keeper.privateKey,
+          maxSlippageBps: keeper.maxSlippageBps,
+          minFlushQuoteWei: keeper.minFlushQuoteWei,
+          minFlushUsd: keeper.minFlushUsd,
+        },
+        log,
+      )
+        .catch((err: unknown) => {
+          log.error("keeper_tick_failed", { error: err instanceof Error ? err.message : String(err) });
+        })
+        .finally(() => {
+          keeperBusy = false;
+        });
     }, keeper.pollIntervalMs);
   }
 
-  const jobTimer = setInterval(() => {
-    void runner.step().catch((err: unknown) => {
-      log.error("worker_tick_failed", { error: err instanceof Error ? err.message : String(err) });
-    });
-  }, 2_000);
+  // Drain jobs continuously instead of 1 job per 2s so launch-day volume never backlogs charts.
+  void runner.start();
 
   const shutdown = async (): Promise<void> => {
-    clearInterval(jobTimer);
+    runner.stop();
     if (keeperTimer !== undefined) clearInterval(keeperTimer);
     await operations.close();
     await db.close();

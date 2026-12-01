@@ -55,13 +55,15 @@ function safeBigInt(raw: string): bigint {
   }
 }
 
-function normalizedVolume(market: MarketView): number {
+function normalizedVolumeUsd(market: MarketView, prices?: PriceSnapshot): number {
   const decimals =
     Number.isInteger(market.quoteDecimals) && market.quoteDecimals >= 0
       ? market.quoteDecimals
       : 18;
   const val = Number(formatUnits(safeBigInt(market.volumeQuote), decimals));
-  return Number.isFinite(val) ? val : 0;
+  if (!Number.isFinite(val)) return 0;
+  const px = resolveUsdPrice(prices, market.quote, market.quoteSymbol) ?? 1;
+  return val * px;
 }
 
 function formatTaxPct(pips: number): string {
@@ -189,8 +191,8 @@ export function ExploreBoard({
         }
       }
       if (sort === "trending") {
-        const volA = normalizedVolume(a);
-        const volB = normalizedVolume(b);
+        const volA = normalizedVolumeUsd(a, prices);
+        const volB = normalizedVolumeUsd(b, prices);
         if (volB !== volA) return volB - volA;
         if (b.swapCount !== a.swapCount) return b.swapCount - a.swapCount;
       }
@@ -198,7 +200,7 @@ export function ExploreBoard({
     });
 
     return compact ? sorted.slice(0, 6) : sorted;
-  }, [initialMarkets, query, filter, pairFilter, sort, compact, watchlist]);
+  }, [initialMarkets, prices, query, filter, pairFilter, sort, compact, watchlist]);
 
   return (
     <div style={{ display: "grid", gap: "22px" }}>

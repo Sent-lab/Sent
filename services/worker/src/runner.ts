@@ -156,7 +156,7 @@ export class JobRunner {
       this.metrics.handlerMs += Date.now() - started;
       this.metrics.succeeded += 1;
 
-      await completeJob(this.db, job.id, now);
+      await completeJob(this.db, job.id, now, job.updatedAt);
       console.info(
         logLine({
           level: "info",

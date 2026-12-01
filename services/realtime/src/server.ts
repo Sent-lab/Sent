@@ -97,7 +97,11 @@ export class RealtimeServer {
   constructor(config: RealtimeConfig = DEFAULT_REALTIME_CONFIG) {
     this.config = config;
     this.gateway = new Gateway(new ReplayBuffer(config.replayCapacity));
-    this.wss = new WebSocketServer({ port: config.port, host: config.host });
+    this.wss = new WebSocketServer({
+      port: config.port,
+      host: config.host,
+      maxPayload: 16 * 1024,
+    });
 
     this.metrics = createRealtimeRegistry({
       connections: () => this.connections.size,
@@ -205,9 +209,9 @@ export class RealtimeServer {
     });
 
     socket.on("message", (raw) => {
-      let message: ClientMessage;
+      let parsed: unknown;
       try {
-        message = JSON.parse(String(raw)) as ClientMessage;
+        parsed = JSON.parse(String(raw));
       } catch {
         // Malformed input is named rather than ignored: a client sending
         // garbage and receiving silence has no way to learn it is broken.
@@ -220,7 +224,28 @@ export class RealtimeServer {
         return;
       }
 
-      const outcome = session.handle(message, this.gateway.buffer, this.freshness());
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        this.send(socket, {
+          type: "error",
+          code: "MALFORMED_MESSAGE",
+          message: "expected JSON object",
+          retryable: false,
+        });
+        return;
+      }
+
+      let outcome;
+      try {
+        outcome = session.handle(parsed as ClientMessage, this.gateway.buffer, this.freshness());
+      } catch {
+        this.send(socket, {
+          type: "error",
+          code: "MALFORMED_MESSAGE",
+          message: "invalid client message",
+          retryable: false,
+        });
+        return;
+      }
 
       if (outcome.kind === "close") {
         this.send(socket, {

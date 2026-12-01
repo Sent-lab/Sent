@@ -530,10 +530,11 @@ export function LaunchStudioForm({ config, prices, initialPreset, initialReward 
   // Live on-chain wallet balance, native HYPE gas balance & Factory ERC-20 allowance on Elysium
   useEffect(() => {
     const addr = wallet.address;
+    // Clear stale balance/allowance immediately when switching wallet or quote asset
+    setNativeHypeBalance(null);
+    setWalletBalance(null);
+    setQuoteAllowance(null);
     if (!addr) {
-      setNativeHypeBalance(null);
-      setWalletBalance(null);
-      setQuoteAllowance(null);
       setBalanceLoading(false);
       return;
     }

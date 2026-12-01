@@ -3,11 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
 import Link from "next/link";
-import { createPublicClient, erc20Abi, formatUnits, http } from "viem";
+import { erc20Abi, formatUnits } from "viem";
 import {
-  ELYSIUM_MAINNET_RPC,
-  ELYSIUM_TESTNET_CHAIN_ID,
-  ELYSIUM_TESTNET_RPC,
   UNISWAP_V4_99901,
   findCuratedAsset,
 } from "@sent/config";
@@ -26,6 +23,7 @@ import {
 } from "../lib/api.ts";
 import { truncateAddress } from "../lib/format.ts";
 import { parseTokenMetadata } from "../lib/metadata.ts";
+import { getElysiumPublicClient } from "../lib/rpc.ts";
 import { useWallet } from "../lib/wallet.ts";
 import { useWatchlist } from "../lib/watchlist.ts";
 import { MarketCard } from "./MarketCard.tsx";
@@ -185,8 +183,7 @@ export function PortfolioDashboard({ config, markets, prices }: PortfolioDashboa
     }
 
     const account = wallet.address;
-    const rpcUrl = config.chainId === ELYSIUM_TESTNET_CHAIN_ID ? ELYSIUM_TESTNET_RPC : ELYSIUM_MAINNET_RPC;
-    const client = createPublicClient({ transport: http(rpcUrl) });
+    const client = getElysiumPublicClient(config.chainId);
     let alive = true;
 
     const runMulticall = async () => {
@@ -220,6 +217,7 @@ export function PortfolioDashboard({ config, markets, prices }: PortfolioDashboa
 
         const results = await client.multicall({
           multicallAddress: UNISWAP_V4_99901.multicall3,
+          batchSize: 8192,
           allowFailure: true,
           contracts: [...balanceCalls, ...dividendCalls, ...creatorCalls],
         });
@@ -511,7 +509,13 @@ export function PortfolioDashboard({ config, markets, prices }: PortfolioDashboa
           >
             <KpiCard
               label="EST. HOLDINGS VALUE"
-              value={wallet.address ? (formatUsdCompact(totalHoldingsUsd) ?? "$0") : "—"}
+              value={
+                wallet.address
+                  ? holdingRows.length > 0 && holdingRows.every((r) => r.usdValue === null)
+                    ? "—"
+                    : formatUsdCompact(totalHoldingsUsd) ?? "$0"
+                  : "—"
+              }
               sub={
                 wallet.address
                   ? loading
@@ -522,7 +526,13 @@ export function PortfolioDashboard({ config, markets, prices }: PortfolioDashboa
             />
             <KpiCard
               label="CLAIMABLE STOCK DIVIDENDS"
-              value={wallet.address ? (formatUsdCompact(totalDividendsUsd) ?? "$0") : "—"}
+              value={
+                wallet.address
+                  ? dividendRows.length > 0 && dividendRows.every((r) => r.usdValue === null)
+                    ? "—"
+                    : formatUsdCompact(totalDividendsUsd) ?? "$0"
+                  : "—"
+              }
               sub={
                 wallet.address
                   ? `${dividendRows.length} vault${dividendRows.length === 1 ? "" : "s"} ready to claim`
@@ -532,7 +542,13 @@ export function PortfolioDashboard({ config, markets, prices }: PortfolioDashboa
             />
             <KpiCard
               label="UNLOCKED CREATOR FEES"
-              value={wallet.address ? (formatUsdCompact(totalCreatorUsd) ?? "$0") : "—"}
+              value={
+                wallet.address
+                  ? creatorFeeRows.length > 0 && creatorFeeRows.every((r) => r.usdValue === null)
+                    ? "—"
+                    : formatUsdCompact(totalCreatorUsd) ?? "$0"
+                  : "—"
+              }
               sub={
                 wallet.address
                   ? `${creatorFeeRows.length} vault${creatorFeeRows.length === 1 ? "" : "s"} unlocked`

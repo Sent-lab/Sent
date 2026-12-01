@@ -8,11 +8,10 @@
  */
 
 import { createPublicClient, decodeEventLog, http, type Log, type PublicClient } from "viem";
-import { findCuratedAsset, NATIVE_HYPE_ADDRESS } from "@sent/config";
+import { findCuratedAsset, NATIVE_HYPE_ADDRESS, SENT_DEPLOYMENTS } from "@sent/config";
 import { protocolFeeVaultAbi, sentFactoryAbi, sentHookAbi, sentVaultAbi } from "@sent/contracts";
 import {
   Database,
-  enqueueJob,
   getCursor,
   insertFlywheelEvent,
   insertMarket,
@@ -24,6 +23,7 @@ import {
   rollbackTo,
   setCursor,
   updateCreatorFee,
+  updatePoolCreator,
 } from "@sent/database";
 import { tickToPriceQuotePerToken } from "@sent/economics";
 import { scheduleForRange } from "@sent/worker";
@@ -53,9 +53,13 @@ export const DEFAULT_CONFIG: Omit<
   reorgDepth: 128,
 };
 
-function priceToWad(price: number): bigint {
+const ZERO_HASH = ("0x" + "00".repeat(32)) as `0x${string}`;
+
+export function priceToWad(price: number): bigint {
   if (!Number.isFinite(price) || price <= 0) return 0n;
-  return BigInt(Math.round(price * 1e18));
+  const scaled = Math.round(price * 1e18);
+  if (!Number.isFinite(scaled) || scaled <= 0) return 0n;
+  return BigInt(scaled);
 }
 
 /**
@@ -138,6 +142,8 @@ export class Indexer {
   }
 
   private async hydrateKnownVaults(): Promise<void> {
+    this.vaults.clear();
+    this.marketMeta.clear();
     const rows = await this.db.query<{ pool_id: Uint8Array; vault: Uint8Array | null; quote_decimals: number; token_is_0: boolean }>(
       "SELECT pool_id, vault, quote_decimals, token_is_0 FROM markets",
     );
@@ -174,13 +180,28 @@ export class Indexer {
       parentHash: endBlock.parentHash,
     };
     const decision = this.tracker.inspect(tipRef);
-    if (decision.action === "reorg") {
+    const parentMismatch =
+      cursor !== null &&
+      cursor.lastHash !== null &&
+      cursor.lastHash.toLowerCase() !== ZERO_HASH &&
+      firstBlock.parentHash.toLowerCase() !== cursor.lastHash.toLowerCase();
+
+    if (decision.action === "reorg" || parentMismatch) {
+      const rollbackTarget =
+        decision.action === "reorg"
+          ? decision.rollbackTo
+          : cursor!.lastBlock > BigInt(this.config.reorgDepth)
+            ? cursor!.lastBlock - BigInt(this.config.reorgDepth)
+            : this.config.startBlock > 0n
+              ? this.config.startBlock - 1n
+              : 0n;
       await this.db.transaction(async (tx) => {
-        await rollbackTo(tx, decision.rollbackTo);
-        await setCursor(tx, decision.rollbackTo, "0x" + "00".repeat(32));
+        await rollbackTo(tx, rollbackTarget);
+        await setCursor(tx, rollbackTarget, ZERO_HASH);
+        await publish(tx, { type: "reorg", rollbackTo: rollbackTarget.toString() });
       });
-      this.tracker.commit(decision.block);
-      this.log.warn("reorg_rolled_back", { rollbackTo: decision.rollbackTo.toString() });
+      await this.hydrateKnownVaults();
+      this.log.warn("reorg_rolled_back", { rollbackTo: rollbackTarget.toString() });
       return true;
     }
 
@@ -191,15 +212,104 @@ export class Indexer {
       ...([...this.vaults] as `0x${string}`[]),
     ];
 
-    const logs = await this.client.getLogs({
+    let logs = await this.client.getLogs({
       address: addresses,
       fromBlock: nextFrom,
       toBlock,
     });
 
+    // Same-batch vault discovery: capture vault events emitted in the same block range as TokenLaunched.
+    const factoryLower = this.config.factory.toLowerCase();
+    const newVaults: `0x${string}`[] = [];
+    const seenNewVaults = new Set<string>();
+    for (const log of logs) {
+      if (log.address.toLowerCase() !== factoryLower) continue;
+      const dec = tryDecode(sentFactoryAbi, log);
+      if (dec?.eventName === "TokenLaunched") {
+        const vault = (dec.args as { vault: `0x${string}` }).vault;
+        const lower = vault.toLowerCase();
+        if (lower !== NATIVE_HYPE_ADDRESS && !this.vaults.has(lower) && !seenNewVaults.has(lower)) {
+          seenNewVaults.add(lower);
+          newVaults.push(vault);
+        }
+      }
+    }
+    if (newVaults.length > 0) {
+      const extraLogs = await this.client.getLogs({
+        address: newVaults,
+        fromBlock: nextFrom,
+        toBlock,
+      });
+      if (extraLogs.length > 0) {
+        logs = [...logs, ...extraLogs];
+      }
+    }
+
+    const orderedLogs = orderLogsForIngestion(logs, this.config.factory);
     const firstTs = Number(firstBlock.timestamp);
     const lastTs = Number(endBlock.timestamp);
+
+    // Resolve accurate per-block timestamps (fetch up to 8 distinct intermediate blocks, else interpolate).
+    const blockTs = new Map<bigint, number>([
+      [nextFrom, firstTs],
+      [toBlock, lastTs],
+    ]);
+    const intermediateBlocks = new Set<bigint>();
+    for (const log of orderedLogs) {
+      if (log.blockNumber !== null && log.blockNumber !== undefined && !blockTs.has(log.blockNumber)) {
+        intermediateBlocks.add(log.blockNumber);
+      }
+    }
+    if (intermediateBlocks.size > 0 && intermediateBlocks.size <= 8) {
+      const fetched = await Promise.all(
+        [...intermediateBlocks].map((bn) =>
+          this.client.getBlock({ blockNumber: bn }).catch(() => null),
+        ),
+      );
+      for (const blk of fetched) {
+        if (blk !== null) blockTs.set(blk.number, Number(blk.timestamp));
+      }
+    }
+
+    const resolveTs = (bn: bigint): number => {
+      const known = blockTs.get(bn);
+      if (known !== undefined) return known;
+      if (toBlock <= nextFrom) return lastTs;
+      const ratio = Number(bn - nextFrom) / Number(toBlock - nextFrom);
+      return Math.round(firstTs + (lastTs - firstTs) * Math.max(0, Math.min(1, ratio)));
+    };
+
+    // Resolve real trader EOA (tx.from) for swaps routed through SentRouter or SentFactory Dev Buy.
+    const routerLower = SENT_DEPLOYMENTS[this.config.chainId]?.router?.toLowerCase() ?? null;
+    const hookLower = this.config.hook.toLowerCase();
+    const txFromByHash = new Map<string, `0x${string}`>();
+    const txHashesToResolve = new Set<`0x${string}`>();
+    for (const log of orderedLogs) {
+      if (log.address.toLowerCase() !== hookLower || !log.transactionHash) continue;
+      const dec = tryDecode(sentHookAbi, log);
+      if (dec?.eventName === "HookSwap") {
+        const senderLower = (dec.args as { sender: `0x${string}` }).sender.toLowerCase();
+        if (senderLower === factoryLower || (routerLower !== null && senderLower === routerLower)) {
+          txHashesToResolve.add(log.transactionHash);
+        }
+      }
+    }
+    if (txHashesToResolve.size > 0 && txHashesToResolve.size <= 25) {
+      const txs = await Promise.all(
+        [...txHashesToResolve].map((hash) =>
+          this.client.getTransaction({ hash }).catch(() => null),
+        ),
+      );
+      for (const t of txs) {
+        if (t !== null && t.from) {
+          txFromByHash.set(t.hash.toLowerCase(), t.from);
+        }
+      }
+    }
+
     const touchedPools = new Set<string>();
+    const stagedVaults = new Set<string>();
+    const stagedMeta = new Map<string, { quoteDecimals: number; tokenIs0: boolean }>();
 
     await this.db.transaction(async (tx) => {
       await recordBlock(tx, {
@@ -209,9 +319,9 @@ export class Indexer {
         timestamp: lastTs,
       });
 
-      const orderedLogs = orderLogsForIngestion(logs, this.config.factory);
       for (const log of orderedLogs) {
-        const poolTouched = await this.processLog(tx, log, lastTs);
+        const logTs = log.blockNumber !== null && log.blockNumber !== undefined ? resolveTs(log.blockNumber) : lastTs;
+        const poolTouched = await this.processLog(tx, log, logTs, stagedVaults, stagedMeta, txFromByHash);
         if (poolTouched) touchedPools.add(poolTouched);
       }
 
@@ -222,6 +332,11 @@ export class Indexer {
 
       await setCursor(tx, endBlock.number, endBlock.hash);
     });
+
+    // Commit staged vault/market metadata only after DB transaction commits cleanly
+    for (const v of stagedVaults) this.vaults.add(v);
+    for (const [pid, meta] of stagedMeta) this.marketMeta.set(pid, meta);
+
     if (decision.action === "append") this.tracker.commit(decision.block);
     this._indexedBlock = endBlock.number;
     this._newestBlockTimestamp = lastTs;
@@ -234,7 +349,14 @@ export class Indexer {
     return toBlock < safeHead;
   }
 
-  private async processLog(tx: Parameters<Parameters<Database["transaction"]>[0]>[0], log: Log, ts: number): Promise<string | null> {
+  private async processLog(
+    tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
+    log: Log,
+    ts: number,
+    stagedVaults: Set<string>,
+    stagedMeta: Map<string, { quoteDecimals: number; tokenIs0: boolean }>,
+    txFromByHash: Map<string, `0x${string}`>,
+  ): Promise<string | null> {
     const addrLower = log.address.toLowerCase();
     const blockNumber = log.blockNumber ?? 0n;
     const logIndex = log.logIndex ?? 0;
@@ -266,8 +388,8 @@ export class Indexer {
         const quoteDecimals = quoteMeta?.decimals ?? 18;
         const tokenIs0 = a.token.toLowerCase() < a.quote.toLowerCase();
         const vault = a.vault.toLowerCase() === NATIVE_HYPE_ADDRESS ? null : a.vault;
-        if (vault !== null) this.vaults.add(vault.toLowerCase());
-        this.marketMeta.set(a.poolId.toLowerCase(), { quoteDecimals, tokenIs0 });
+        if (vault !== null) stagedVaults.add(vault.toLowerCase());
+        stagedMeta.set(a.poolId.toLowerCase(), { quoteDecimals, tokenIs0 });
 
         await insertMarket(tx, {
           poolId: a.poolId,
@@ -302,7 +424,13 @@ export class Indexer {
           launchedAtBlock: blockNumber,
           lastBlock: blockNumber,
         });
-        await publish(tx, { type: "launch", market: a.poolId, token: a.token, symbol: a.symbol, blockNumber });
+        await publish(tx, {
+          type: "launch",
+          market: a.poolId,
+          token: a.token,
+          symbol: a.symbol.slice(0, 64),
+          blockNumber,
+        });
         return a.poolId.toLowerCase();
       }
       return null;
@@ -322,15 +450,17 @@ export class Indexer {
           vaultFee: bigint;
           tickAfter: number;
         };
-        const meta = this.marketMeta.get(a.poolId.toLowerCase()) ?? { quoteDecimals: 18, tokenIs0: false };
+        const poolKeyLower = a.poolId.toLowerCase();
+        const meta = stagedMeta.get(poolKeyLower) ?? this.marketMeta.get(poolKeyLower) ?? { quoteDecimals: 18, tokenIs0: false };
         const price = tickToPriceQuotePerToken(Number(a.tickAfter), meta.quoteDecimals, meta.tokenIs0);
         const priceWad = priceToWad(price);
+        const trader = txFromByHash.get(txHash.toLowerCase()) ?? a.sender;
         await insertSwap(tx, {
           blockNumber,
           logIndex,
           txHash,
           poolId: a.poolId,
-          sender: a.sender,
+          sender: trader,
           isBuy: a.isBuy,
           quoteAmount: a.quoteAmount,
           tokenAmount: a.tokenAmount,
@@ -345,7 +475,8 @@ export class Indexer {
           market: a.poolId,
           side: a.isBuy ? "BUY" : "SELL",
           txHash,
-          trader: a.sender,
+          logIndex,
+          trader,
           notional: a.quoteAmount.toString(),
           tokens: a.tokenAmount.toString(),
           platformFee: a.protocolFee.toString(),
@@ -360,12 +491,18 @@ export class Indexer {
           blockNumber: blockNumber.toString(),
           timestamp: ts,
         });
-        return a.poolId.toLowerCase();
+        return poolKeyLower;
       }
       if (dec.eventName === "Graduated") {
         const a = dec.args as { poolId: `0x${string}`; tick: number; timestamp: bigint };
         await markGraduated(tx, a.poolId, Number(a.tick), Number(a.timestamp), blockNumber);
-        await publish(tx, { type: "graduated", market: a.poolId, tick: Number(a.tick), blockNumber });
+        await publish(tx, {
+          type: "graduated",
+          market: a.poolId,
+          tick: Number(a.tick),
+          timestamp: Number(a.timestamp),
+          blockNumber: blockNumber.toString(),
+        });
         return a.poolId.toLowerCase();
       }
       if (dec.eventName === "CreatorFeeLowered") {
@@ -375,6 +512,10 @@ export class Indexer {
       if (dec.eventName === "CreatorFeeLocked") {
         const a = dec.args as { poolId: `0x${string}` };
         await updateCreatorFee(tx, a.poolId, 0, true);
+      }
+      if (dec.eventName === "PoolCreatorTransferred") {
+        const a = dec.args as { poolId: `0x${string}`; newCreator: `0x${string}` };
+        await updatePoolCreator(tx, a.poolId, a.newCreator);
       }
       return null;
     }
@@ -413,11 +554,37 @@ export class Indexer {
           amountC: 0n,
           timestamp: ts,
         });
+      } else if (dec.eventName === "MarketingWithdrawn") {
+        const a = dec.args as { quote: `0x${string}`; amount: bigint };
+        await insertFlywheelEvent(tx, {
+          blockNumber,
+          logIndex,
+          txHash,
+          kind: "MARKETING_WITHDRAWN",
+          quote: a.quote,
+          amountA: a.amount,
+          amountB: 0n,
+          amountC: 0n,
+          timestamp: ts,
+        });
+      } else if (dec.eventName === "TreasuryWithdrawn") {
+        const a = dec.args as { quote: `0x${string}`; amount: bigint };
+        await insertFlywheelEvent(tx, {
+          blockNumber,
+          logIndex,
+          txHash,
+          kind: "TREASURY_WITHDRAWN",
+          quote: a.quote,
+          amountA: a.amount,
+          amountB: 0n,
+          amountC: 0n,
+          timestamp: ts,
+        });
       }
       return null;
     }
 
-    if (this.vaults.has(addrLower)) {
+    if (this.vaults.has(addrLower) || stagedVaults.has(addrLower)) {
       const dec = tryDecode(sentVaultAbi, log);
       if (!dec) return null;
       if (dec.eventName === "BuybackBurned") {

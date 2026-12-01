@@ -23,6 +23,11 @@ function safeImageUrl(val: unknown): string | null {
   if (typeof val !== "string") return null;
   const trimmed = val.trim();
   if (!trimmed) return null;
+  if (trimmed.startsWith("ipfs://")) {
+    const cid = trimmed.slice("ipfs://".length).replace(/^\/+/, "");
+    if (!cid || cid.includes("..") || !/^[A-Za-z0-9._/-]+$/.test(cid)) return null;
+    return `https://ipfs.io/ipfs/${cid}`;
+  }
   if (
     trimmed.startsWith("https://") ||
     trimmed.startsWith("http://") ||
@@ -48,7 +53,11 @@ export function parseTokenMetadata(uri: string | null | undefined): TokenMetadat
   const trimmed = uri.trim();
   if (!trimmed) return EMPTY;
 
-  if (trimmed.startsWith("data:image/") || /\.(png|jpg|jpeg|webp|gif)(\?.*)?$/i.test(trimmed)) {
+  if (
+    trimmed.startsWith("data:image/") ||
+    trimmed.startsWith("ipfs://") ||
+    /\.(png|jpg|jpeg|webp|gif)(\?.*)?$/i.test(trimmed)
+  ) {
     return { ...EMPTY, image: safeImageUrl(trimmed) };
   }
 

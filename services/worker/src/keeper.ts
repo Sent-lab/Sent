@@ -10,9 +10,9 @@
  * Runs watch-only when `KEEPER_PRIVATE_KEY` is unset.
  */
 
-import { createPublicClient, createWalletClient, http, type PublicClient } from "viem";
+import { createPublicClient, createWalletClient, defineChain, http, type PublicClient } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { CURATED_QUOTES_99901, findCuratedAsset } from "@sent/config";
+import { CURATED_QUOTES_99901, findCuratedAsset, UNISWAP_V4_99901 } from "@sent/config";
 import {
   protocolFeeVaultAbi,
   sentFactoryAbi,
@@ -22,8 +22,42 @@ import {
 } from "@sent/contracts";
 import type { Database } from "@sent/database";
 import { listAllMarkets } from "@sent/database";
+import type { Logger } from "@sent/observability/logger";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000" as const;
+
+interface VaultStaticMeta {
+  readonly requiresSwap: boolean;
+  readonly creatorTotalBps: number;
+  readonly buybackBps: number;
+  readonly holderBps: number;
+  readonly rewardToken: `0x${string}`;
+  readonly tokenIs0: boolean;
+  readonly poolKey: RewardRoutePoolKey;
+}
+
+const vaultMetaCache = new Map<string, VaultStaticMeta>();
+const publicClientCache = new Map<string, PublicClient>();
+
+function getBatchedPublicClient(chainId: number, rpcUrl: string): PublicClient {
+  const key = `${chainId}:${rpcUrl}`;
+  const existing = publicClientCache.get(key);
+  if (existing !== undefined) return existing;
+  const chain = defineChain({
+    id: chainId,
+    name: `Elysium-${chainId}`,
+    nativeCurrency: { name: "HYPE", symbol: "HYPE", decimals: 18 },
+    rpcUrls: { default: { http: [rpcUrl] } },
+    contracts: { multicall3: { address: UNISWAP_V4_99901.multicall3 } },
+  });
+  const client = createPublicClient({
+    chain,
+    transport: http(rpcUrl, { retryCount: 2, retryDelay: 500 }),
+    batch: { multicall: { batchSize: 4096, wait: 16 } },
+  });
+  publicClientCache.set(key, client);
+  return client;
+}
 
 export interface KeeperRunConfig {
   readonly rpcUrl: string;
@@ -78,6 +112,7 @@ export function computeFlushThresholdWei(
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) {
     throw new RangeError(`invalid token decimals: ${decimals}`);
   }
+  if (minFlushUsd === 0) return 0n;
   if (usdPrice !== null && Number.isFinite(usdPrice) && usdPrice > 0 && minFlushUsd > 0) {
     const tokensNeeded = minFlushUsd / usdPrice;
     const microTokens = BigInt(Math.max(1, Math.ceil(tokensNeeded * 1_000_000)));
@@ -214,23 +249,43 @@ export interface KeeperTickResult {
   readonly dryRun: boolean;
 }
 
-export async function runKeeperTick(db: Database, cfg: KeeperRunConfig): Promise<KeeperTickResult> {
-  const publicClient = createPublicClient({ transport: http(cfg.rpcUrl) });
+export async function runKeeperTick(
+  db: Database,
+  cfg: KeeperRunConfig,
+  log?: Logger,
+): Promise<KeeperTickResult> {
+  const publicClient = getBatchedPublicClient(cfg.chainId, cfg.rpcUrl);
   const walletClient =
     cfg.privateKey !== null
       ? createWalletClient({
           account: privateKeyToAccount(cfg.privateKey),
-          transport: http(cfg.rpcUrl),
+          transport: http(cfg.rpcUrl, { retryCount: 2, retryDelay: 500 }),
         })
       : null;
 
   const [markets, usdPrices] = await Promise.all([listAllMarkets(db), getCachedQuoteUsdPrices()]);
   let vaultsFlushed = 0;
 
+  // Per-tick cache for factory.maxSwapChunk(quote) so we read once per quote asset
+  const maxChunkCache = new Map<string, bigint>();
+  const getMaxChunk = async (quote: `0x${string}`): Promise<bigint> => {
+    const key = quote.toLowerCase();
+    const cached = maxChunkCache.get(key);
+    if (cached !== undefined) return cached;
+    const val = await publicClient.readContract({
+      address: cfg.factory,
+      abi: sentFactoryAbi,
+      functionName: "maxSwapChunk",
+      args: [quote],
+    });
+    maxChunkCache.set(key, val);
+    return val;
+  };
+
   for (const m of markets) {
     if (m.vault === null) continue;
     try {
-      const [pendingHook, pendingBuffer, requiresSwap, maxChunk] = await Promise.all([
+      const [pendingHook, pendingBuffer] = await Promise.all([
         publicClient.readContract({
           address: cfg.hook,
           abi: sentHookAbi,
@@ -241,17 +296,6 @@ export async function runKeeperTick(db: Database, cfg: KeeperRunConfig): Promise
           address: m.vault,
           abi: sentVaultAbi,
           functionName: "pendingQuoteBuffer",
-        }),
-        publicClient.readContract({
-          address: m.vault,
-          abi: sentVaultAbi,
-          functionName: "requiresSwapOnFlush",
-        }),
-        publicClient.readContract({
-          address: cfg.factory,
-          abi: sentFactoryAbi,
-          functionName: "maxSwapChunk",
-          args: [m.quote],
         }),
       ]);
 
@@ -264,67 +308,98 @@ export async function runKeeperTick(db: Database, cfg: KeeperRunConfig): Promise
         cfg.minFlushUsd,
         cfg.minFlushQuoteWei,
       );
-      if (available < threshold || walletClient === null) continue;
+      if (available < threshold || available <= 0n || walletClient === null) continue;
 
-      const effectivePull = computeEffectiveFlushAmount(pendingHook, pendingBuffer, maxChunk, requiresSwap);
+      const vaultKey = m.vault.toLowerCase();
+      let staticMeta = vaultMetaCache.get(vaultKey);
+      if (staticMeta === undefined) {
+        const [requiresSwap, creatorTotalBps, buybackBps, holderBps, rewardToken, tokenIs0, poolKey] =
+          await Promise.all([
+            publicClient.readContract({ address: m.vault, abi: sentVaultAbi, functionName: "requiresSwapOnFlush" }),
+            publicClient.readContract({ address: m.vault, abi: sentVaultAbi, functionName: "creatorTotalBps" }),
+            publicClient.readContract({ address: m.vault, abi: sentVaultAbi, functionName: "buybackBurnBps" }),
+            publicClient.readContract({ address: m.vault, abi: sentVaultAbi, functionName: "holderBps" }),
+            publicClient.readContract({ address: m.vault, abi: sentVaultAbi, functionName: "rewardToken" }),
+            publicClient.readContract({ address: m.vault, abi: sentVaultAbi, functionName: "tokenIs0" }),
+            publicClient.readContract({
+              address: cfg.hook,
+              abi: sentHookAbi,
+              functionName: "getPoolKey",
+              args: [m.poolId],
+            }),
+          ]);
+        staticMeta = {
+          requiresSwap,
+          creatorTotalBps,
+          buybackBps,
+          holderBps,
+          rewardToken,
+          tokenIs0,
+          poolKey,
+        };
+        vaultMetaCache.set(vaultKey, staticMeta);
+      }
+
+      const maxChunk = await getMaxChunk(m.quote);
+      const effectivePull = computeEffectiveFlushAmount(
+        pendingHook,
+        pendingBuffer,
+        maxChunk,
+        staticMeta.requiresSwap,
+      );
       if (effectivePull <= 0n) continue;
-
-      const [creatorTotalBps, buybackBps, holderBps, rewardToken, tokenIs0] = await Promise.all([
-        publicClient.readContract({ address: m.vault, abi: sentVaultAbi, functionName: "creatorTotalBps" }),
-        publicClient.readContract({ address: m.vault, abi: sentVaultAbi, functionName: "buybackBurnBps" }),
-        publicClient.readContract({ address: m.vault, abi: sentVaultAbi, functionName: "holderBps" }),
-        publicClient.readContract({ address: m.vault, abi: sentVaultAbi, functionName: "rewardToken" }),
-        publicClient.readContract({ address: m.vault, abi: sentVaultAbi, functionName: "tokenIs0" }),
-      ]);
 
       const { buybackQuote, holderQuote } = computeVaultFlushSplits(
         effectivePull,
-        creatorTotalBps,
-        buybackBps,
-        holderBps,
+        staticMeta.creatorTotalBps,
+        staticMeta.buybackBps,
+        staticMeta.holderBps,
       );
 
       let minBuybackOut = 0n;
       let minRewardOut = 0n;
 
       if (cfg.router !== null && buybackQuote > 0n) {
-        const poolKey = await publicClient.readContract({
-          address: cfg.hook,
-          abi: sentHookAbi,
-          functionName: "getPoolKey",
-          args: [m.poolId],
-        });
         const sim = await publicClient.simulateContract({
           address: cfg.router,
           abi: sentRouterAbi,
           functionName: "quoteExactIn",
-          args: [poolKey, !tokenIs0, buybackQuote],
+          args: [staticMeta.poolKey, !staticMeta.tokenIs0, buybackQuote],
         });
         minBuybackOut = computeMinOut(sim.result[0], cfg.maxSlippageBps);
       }
 
-      if (cfg.router !== null && holderQuote > 0n && rewardToken.toLowerCase() !== m.quote.toLowerCase()) {
+      if (
+        cfg.router !== null &&
+        holderQuote > 0n &&
+        staticMeta.rewardToken.toLowerCase() !== m.quote.toLowerCase()
+      ) {
         const route = await publicClient.readContract({
           address: cfg.factory,
           abi: sentFactoryAbi,
           functionName: "getRewardRoute",
-          args: [m.quote, rewardToken],
+          args: [m.quote, staticMeta.rewardToken],
         });
         if (!route.enabled) continue;
         const quotedReward = await quoteRouteOut(publicClient, cfg.router, route, m.quote, holderQuote);
         minRewardOut = computeMinOut(quotedReward, cfg.maxSlippageBps);
       }
 
-      await walletClient.writeContract({
+      const hash = await walletClient.writeContract({
         address: m.vault,
         abi: sentVaultAbi,
         functionName: "flush",
         args: [minBuybackOut, minRewardOut],
         chain: null,
       });
+      await publicClient.waitForTransactionReceipt({ hash, timeout: 45_000 });
       vaultsFlushed += 1;
-    } catch {
-      // Isolate individual vault failures so remaining vaults and protocol sweeps still run
+    } catch (err) {
+      log?.warn("keeper_vault_flush_failed", {
+        vault: m.vault,
+        poolId: m.poolId,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -338,36 +413,19 @@ export async function runKeeperTick(db: Database, cfg: KeeperRunConfig): Promise
       abi: protocolFeeVaultAbi,
       functionName: "sentToken",
     });
-
     const sentConfigured = sentToken.toLowerCase() !== ZERO_ADDRESS;
-    const [sentQuote, sentPoolTuple, sentIs0] = sentConfigured
-      ? await Promise.all([
-          publicClient.readContract({
-            address: cfg.protocolFeeVault,
-            abi: protocolFeeVaultAbi,
-            functionName: "sentQuote",
-          }),
-          publicClient.readContract({
-            address: cfg.protocolFeeVault,
-            abi: protocolFeeVaultAbi,
-            functionName: "sentPoolKey",
-          }),
-          publicClient.readContract({
-            address: cfg.protocolFeeVault,
-            abi: protocolFeeVaultAbi,
-            functionName: "sentIs0",
-          }),
-        ])
-      : [ZERO_ADDRESS, null, false];
 
-    const quoteAddresses = new Set<`0x${string}`>(CURATED_QUOTES_99901.map((q) => q.address));
-    for (const m of markets) quoteAddresses.add(m.quote);
+    // Deduplicate quotes case-insensitively so checksummed CURATED_QUOTES_99901 and lowercase DB rows never fire twice.
+    const quoteAddresses = new Set<`0x${string}`>(
+      CURATED_QUOTES_99901.map((q) => q.address.toLowerCase() as `0x${string}`),
+    );
+    for (const m of markets) quoteAddresses.add(m.quote.toLowerCase() as `0x${string}`);
 
     for (const quoteAddr of quoteAddresses) {
       try {
         const meta = findCuratedAsset(quoteAddr);
         const decimals = meta?.decimals ?? 18;
-        const usdPrice = usdPrices[quoteAddr.toLowerCase()] ?? null;
+        const usdPrice = usdPrices[quoteAddr] ?? null;
         const threshold = computeFlushThresholdWei(
           decimals,
           usdPrice,
@@ -382,18 +440,19 @@ export async function runKeeperTick(db: Database, cfg: KeeperRunConfig): Promise
           functionName: "pendingProtocolFees",
           args: [quoteAddr],
         });
-        if (pendingProto >= threshold) {
-          await walletClient.writeContract({
+        if (pendingProto >= threshold && pendingProto > 0n) {
+          const hash = await walletClient.writeContract({
             address: cfg.protocolFeeVault,
             abi: protocolFeeVaultAbi,
             functionName: "collectAndAllocate",
             args: [quoteAddr],
             chain: null,
           });
+          await publicClient.waitForTransactionReceipt({ hash, timeout: 45_000 });
           protocolQuotesCollected += 1;
         }
 
-        if (!sentConfigured || cfg.router === null || sentPoolTuple === null) continue;
+        if (!sentConfigured) continue;
 
         const buf = await publicClient.readContract({
           address: cfg.protocolFeeVault,
@@ -401,49 +460,38 @@ export async function runKeeperTick(db: Database, cfg: KeeperRunConfig): Promise
           functionName: "buybackBuffer",
           args: [quoteAddr],
         });
-        if (buf < threshold) continue;
+        if (buf < threshold || buf <= 0n) continue;
 
-        const maxChunk = await publicClient.readContract({
-          address: cfg.factory,
-          abi: sentFactoryAbi,
-          functionName: "maxSwapChunk",
-          args: [quoteAddr],
-        });
+        const maxChunk = await getMaxChunk(quoteAddr);
         const swapAmt = maxChunk > 0n && buf > maxChunk ? maxChunk : buf;
         if (swapAmt <= 0n) continue;
 
-        let sentQuoteAmt = swapAmt;
-        if (quoteAddr.toLowerCase() !== sentQuote.toLowerCase()) {
-          const route = await publicClient.readContract({
-            address: cfg.factory,
-            abi: sentFactoryAbi,
-            functionName: "getRewardRoute",
-            args: [quoteAddr, sentQuote],
-          });
-          if (!route.enabled) continue;
-          sentQuoteAmt = await quoteRouteOut(publicClient, cfg.router, route, quoteAddr, swapAmt);
-          if (sentQuoteAmt <= 0n) continue;
-        }
-
-        const [c0, c1, fee, tickSpacing, hooks] = sentPoolTuple;
-        const simSent = await publicClient.simulateContract({
-          address: cfg.router,
-          abi: sentRouterAbi,
-          functionName: "quoteExactIn",
-          args: [{ currency0: c0, currency1: c1, fee, tickSpacing, hooks }, !sentIs0, sentQuoteAmt],
+        // Simulate executeSentBuyback directly as the keeper account for exact fee-exempt multi-hop output
+        const simBuyback = await publicClient.simulateContract({
+          account: walletClient.account,
+          address: cfg.protocolFeeVault,
+          abi: protocolFeeVaultAbi,
+          functionName: "executeSentBuyback",
+          args: [quoteAddr, swapAmt, 0n],
         });
-        const minSentOut = computeMinOut(simSent.result[0], cfg.maxSlippageBps);
+        const quotedSentOut = simBuyback.result;
+        if (quotedSentOut <= 0n) continue;
+        const minSentOut = computeMinOut(quotedSentOut, cfg.maxSlippageBps);
 
-        await walletClient.writeContract({
+        const hash = await walletClient.writeContract({
           address: cfg.protocolFeeVault,
           abi: protocolFeeVaultAbi,
           functionName: "executeSentBuyback",
           args: [quoteAddr, swapAmt, minSentOut],
           chain: null,
         });
+        await publicClient.waitForTransactionReceipt({ hash, timeout: 45_000 });
         protocolBuybacksExecuted += 1;
-      } catch {
-        // Isolate per-quote protocol sweep errors so other quotes still execute
+      } catch (err) {
+        log?.warn("keeper_protocol_sweep_failed", {
+          quote: quoteAddr,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
   }

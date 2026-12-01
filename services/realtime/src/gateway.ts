@@ -46,6 +46,17 @@ export const DEFAULT_SESSION_OPTIONS: SessionOptions = {
   maxReplayBlocks: 512,
 };
 
+function isValidChannel(c: unknown): c is Channel {
+  if (typeof c !== "object" || c === null) return false;
+  const obj = c as Record<string, unknown>;
+  if (obj.kind === "explore") return true;
+  if (obj.kind === "market") return typeof obj.market === "string" && obj.market.length > 0 && obj.market.length <= 128;
+  if (obj.kind === "account") return typeof obj.account === "string" && obj.account.length > 0 && obj.account.length <= 128;
+  return false;
+}
+
+const MAX_CHANNELS_PER_MESSAGE = 50;
+
 export type SessionOutcome =
   | { readonly kind: "send"; readonly messages: readonly ServerMessage[] }
   | { readonly kind: "close"; readonly code: string; readonly reason: string };
@@ -158,17 +169,70 @@ export class Session {
     buffer: ReplayBuffer,
     freshness: FreshnessEnvelope,
   ): SessionOutcome {
+    if (typeof message !== "object" || message === null || typeof message.type !== "string") {
+      return {
+        kind: "send",
+        messages: [
+          {
+            type: "error",
+            code: "MALFORMED_MESSAGE",
+            message: "missing message type",
+            retryable: false,
+          },
+        ],
+      };
+    }
+
     switch (message.type) {
       case "subscribe":
+        if (!Array.isArray(message.channels) || message.channels.length > MAX_CHANNELS_PER_MESSAGE || !message.channels.every(isValidChannel)) {
+          return {
+            kind: "send",
+            messages: [
+              {
+                type: "error",
+                code: "MALFORMED_MESSAGE",
+                message: "invalid channels array",
+                retryable: false,
+              },
+            ],
+          };
+        }
         return this.subscribe(message.channels, message.sinceBlock, buffer, freshness);
 
       case "unsubscribe": {
+        if (!Array.isArray(message.channels) || message.channels.length > MAX_CHANNELS_PER_MESSAGE || !message.channels.every(isValidChannel)) {
+          return {
+            kind: "send",
+            messages: [
+              {
+                type: "error",
+                code: "MALFORMED_MESSAGE",
+                message: "invalid channels array",
+                retryable: false,
+              },
+            ],
+          };
+        }
         for (const channel of message.channels) this.state.channels.delete(channelKey(channel));
         return { kind: "send", messages: [] };
       }
 
       case "ping":
         return { kind: "send", messages: [{ type: "freshness", freshness }] };
+
+      default:
+        return {
+          kind: "send",
+          messages: [
+            {
+              type: "error",
+              code: "MALFORMED_MESSAGE",
+              message: "unknown message type",
+              retryable: false,
+            },
+          ],
+        };
     }
   }
 
@@ -200,7 +264,24 @@ export class Session {
       return { kind: "send", messages: [] };
     }
 
-    const since = typeof sinceBlock === "string" ? BigInt(sinceBlock) : sinceBlock;
+    let since: bigint;
+    if (typeof sinceBlock === "bigint") {
+      since = sinceBlock;
+    } else if (typeof sinceBlock === "string" && /^\d+$/.test(sinceBlock)) {
+      since = BigInt(sinceBlock);
+    } else {
+      return {
+        kind: "send",
+        messages: [
+          {
+            type: "error",
+            code: "MALFORMED_MESSAGE",
+            message: "sinceBlock must be a non-negative integer string",
+            retryable: false,
+          },
+        ],
+      };
+    }
 
     if (!buffer.canReplayFrom(since)) {
       // The honest answer. Handing over a partial replay would leave the client

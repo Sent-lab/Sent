@@ -9,6 +9,11 @@ import {
   UNISWAP_V4_99901,
   findCuratedAsset,
 } from "@sent/config";
+import {
+  graduationProgressBps,
+  tickToMarketCapQuote,
+  tickToPriceQuotePerToken,
+} from "@sent/economics";
 import type { Channel, FreshnessState } from "@sent/realtime";
 import {
   formatUsdCompact,
@@ -107,7 +112,10 @@ function formatCompactNumber(value: number, maxFrac = 2): string {
 
 function formatUnitsCompact(raw: string, decimals: number, maxFrac = 2): string {
   const bi = safeBigInt(raw);
+  if (bi === 0n) return "0";
   const num = Number(formatUnits(bi, decimals));
+  const floor = 10 ** -maxFrac;
+  if (num > 0 && num < floor) return `<${floor.toFixed(maxFrac)}`;
   return formatCompactNumber(num, maxFrac);
 }
 
@@ -277,14 +285,20 @@ export function TerminalWorkspace({
     };
   }, [activeTab, market.token, market.creator, poolManagerAddress, config.chainId, supplyReloadTick]);
 
+  const [candleWatermarkSec, setCandleWatermarkSec] = useState<number>(0);
+
   const handleIntervalChange = useCallback(
     (nextSeconds: number) => {
       const reqId = ++reqIdRef.current;
+      const fetchedAt = Math.floor(Date.now() / 1000);
       setIntervalSeconds(nextSeconds);
       setChartLoading(true);
       void getCandles(market.poolId, nextSeconds, 200)
         .then((next) => {
-          if (reqId === reqIdRef.current) setCandles(next);
+          if (reqId === reqIdRef.current) {
+            setCandles(next);
+            setCandleWatermarkSec(fetchedAt);
+          }
         })
         .finally(() => {
           if (reqId === reqIdRef.current) setChartLoading(false);
@@ -293,10 +307,10 @@ export function TerminalWorkspace({
     [market.poolId],
   );
 
-  // Merge live WebSocket TradeMessages on top of initialSwaps cleanly
+  // Merge live WebSocket TradeMessages on top of initialSwaps cleanly (deduplicated by txHash:logIndex)
   const swaps = useMemo<readonly SwapView[]>(() => {
     const liveTrades: SwapView[] = [];
-    const seenHashes = new Set<string>();
+    const seenKeys = new Set<string>();
     const targetPool = market.poolId.toLowerCase();
     const targetToken = market.token.toLowerCase();
 
@@ -321,8 +335,13 @@ export function TerminalWorkspace({
             : "";
       if (!rawHash) continue;
       const hashLower = rawHash.toLowerCase();
-      if (seenHashes.has(hashLower)) continue;
-      seenHashes.add(hashLower);
+      const logIndex =
+        typeof raw.logIndex === "number" && Number.isFinite(raw.logIndex)
+          ? raw.logIndex
+          : liveTrades.length;
+      const dedupKey = `${hashLower}:${logIndex}`;
+      if (seenKeys.has(dedupKey)) continue;
+      seenKeys.add(dedupKey);
 
       const rawTrader =
         typeof raw.trader === "string"
@@ -365,6 +384,10 @@ export function TerminalWorkspace({
           : typeof raw.priceAfter === "string"
             ? raw.priceAfter
             : "0";
+      const tickAfter =
+        typeof raw.tickAfter === "number" && Number.isFinite(raw.tickAfter)
+          ? raw.tickAfter
+          : market.currentTick;
       const blockNumber =
         typeof raw.blockNumber === "string"
           ? raw.blockNumber
@@ -378,7 +401,7 @@ export function TerminalWorkspace({
 
       liveTrades.push({
         blockNumber,
-        logIndex: liveTrades.length,
+        logIndex,
         txHash,
         poolId: market.poolId,
         sender,
@@ -387,7 +410,7 @@ export function TerminalWorkspace({
         tokenAmount,
         protocolFee,
         vaultFee,
-        tickAfter: market.currentTick,
+        tickAfter,
         priceWad,
         timestamp,
       });
@@ -395,55 +418,116 @@ export function TerminalWorkspace({
 
     const merged: SwapView[] = [...liveTrades];
     for (const s of initialSwaps) {
-      if (seenHashes.has(s.txHash.toLowerCase())) continue;
-      seenHashes.add(s.txHash.toLowerCase());
+      const key = `${s.txHash.toLowerCase()}:${s.logIndex}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
       merged.push(s);
     }
     return merged.slice(0, 60);
   }, [live.messages, initialSwaps, market.poolId, market.token, market.currentTick]);
 
+  // Overlay live WebSocket trades & graduation events onto SSR market so header KPIs & SwapPanel stay live
+  const liveMarket = useMemo<MarketView>(() => {
+    const initialKeys = new Set(initialSwaps.map((s) => `${s.txHash.toLowerCase()}:${s.logIndex}`));
+    const freshTrades = swaps.filter((s) => !initialKeys.has(`${s.txHash.toLowerCase()}:${s.logIndex}`));
+    const targetPool = market.poolId.toLowerCase();
+    const targetToken = market.token.toLowerCase();
+
+    let graduated = market.graduated;
+    let graduatedAt = market.graduatedAt;
+    let currentTick = market.currentTick;
+
+    for (const msg of live.messages) {
+      const raw = msg as unknown as Record<string, unknown>;
+      if (raw?.type !== "graduated" && raw?.type !== "graduation") continue;
+      const m = typeof raw.market === "string" ? raw.market.toLowerCase() : "";
+      if (m !== targetPool && m !== targetToken) continue;
+      graduated = true;
+      if (typeof raw.timestamp === "number" && Number.isFinite(raw.timestamp)) {
+        graduatedAt = graduatedAt ?? raw.timestamp;
+      }
+      if (typeof raw.tick === "number" && Number.isFinite(raw.tick)) {
+        currentTick = raw.tick;
+      }
+    }
+
+    if (freshTrades.length === 0 && graduated === market.graduated && currentTick === market.currentTick) {
+      return market;
+    }
+
+    const newest = freshTrades[0];
+    if (newest) {
+      currentTick = newest.tickAfter;
+    }
+
+    let extraVolume = 0n;
+    for (const t of freshTrades) extraVolume += safeBigInt(t.quoteAmount);
+
+    const priceQuote = tickToPriceQuotePerToken(currentTick, market.quoteDecimals, market.tokenIs0);
+    const marketCapQuote = tickToMarketCapQuote(currentTick, market.quoteDecimals, market.tokenIs0);
+    const progress = graduated
+      ? 10_000
+      : graduationProgressBps(currentTick, market.startTick, market.graduationTick, market.tokenIs0);
+
+    return {
+      ...market,
+      currentTick,
+      priceQuote: Number.isFinite(priceQuote) && priceQuote > 0 ? priceQuote : market.priceQuote,
+      marketCapQuote: Number.isFinite(marketCapQuote) && marketCapQuote > 0 ? marketCapQuote : market.marketCapQuote,
+      volumeQuote: (safeBigInt(market.volumeQuote) + extraVolume).toString(),
+      swapCount: market.swapCount + freshTrades.length,
+      graduated,
+      graduatedAt,
+      graduationProgressBps: progress,
+    };
+  }, [market, swaps, initialSwaps, live.messages]);
+
   const chartCandles = useMemo(() => {
     const base = toChartCandles(candles);
     if (live.messages.length === 0) return base;
-    const initialHashes = new Set(initialSwaps.map((s) => s.txHash.toLowerCase()));
+    const initialKeys = new Set(initialSwaps.map((s) => `${s.txHash.toLowerCase()}:${s.logIndex}`));
     const freshLiveTrades = swaps
-      .filter((s) => !initialHashes.has(s.txHash.toLowerCase()))
+      .filter(
+        (s) =>
+          !initialKeys.has(`${s.txHash.toLowerCase()}:${s.logIndex}`) &&
+          s.timestamp > candleWatermarkSec,
+      )
       .map((s) => ({
         timestamp: s.timestamp,
         priceWad: s.priceWad,
         quoteAmount: s.quoteAmount,
       }));
     return mergeLiveTradesIntoCandles(base, freshLiveTrades, intervalSeconds);
-  }, [candles, swaps, initialSwaps, live.messages.length, intervalSeconds]);
+  }, [candles, swaps, initialSwaps, live.messages.length, intervalSeconds, candleWatermarkSec]);
 
-  const rewardMeta = useMemo(() => findCuratedAsset(market.rewardToken), [market.rewardToken]);
-  const rewardDecimals = rewardMeta?.decimals ?? market.quoteDecimals;
+  const rewardMeta = useMemo(() => findCuratedAsset(liveMarket.rewardToken), [liveMarket.rewardToken]);
+  const rewardDecimals = rewardMeta?.decimals ?? liveMarket.quoteDecimals;
 
   const graduatedAtBucket = useMemo(() => {
-    if (market.graduatedAt === null) return undefined;
-    return Math.floor(market.graduatedAt / intervalSeconds) * intervalSeconds;
-  }, [market.graduatedAt, intervalSeconds]);
+    if (liveMarket.graduatedAt === null) return undefined;
+    return Math.floor(liveMarket.graduatedAt / intervalSeconds) * intervalSeconds;
+  }, [liveMarket.graduatedAt, intervalSeconds]);
 
   // Live $USD spot pricing resolved from HyperCore price snapshot
   const quoteUsd = useMemo(
-    () => resolveUsdPrice(prices, market.quote, market.quoteSymbol),
-    [prices, market.quote, market.quoteSymbol],
+    () => resolveUsdPrice(prices, liveMarket.quote, liveMarket.quoteSymbol),
+    [prices, liveMarket.quote, liveMarket.quoteSymbol],
   );
   const rewardUsd = useMemo(
-    () => resolveUsdPrice(prices, market.rewardToken, market.rewardSymbol),
-    [prices, market.rewardToken, market.rewardSymbol],
+    () => resolveUsdPrice(prices, liveMarket.rewardToken, liveMarket.rewardSymbol),
+    [prices, liveMarket.rewardToken, liveMarket.rewardSymbol],
   );
 
-  const marketCapUsd = quoteUsd !== null ? market.marketCapQuote * quoteUsd : null;
-  const priceUsd = quoteUsd !== null ? market.priceQuote * quoteUsd : null;
-  const volumeQuoteNum = Number(formatUnits(safeBigInt(market.volumeQuote), market.quoteDecimals));
+  const marketCapUsd = quoteUsd !== null ? liveMarket.marketCapQuote * quoteUsd : null;
+  const priceUsd = quoteUsd !== null ? liveMarket.priceQuote * quoteUsd : null;
+  const volumeQuoteNum = Number(formatUnits(safeBigInt(liveMarket.volumeQuote), liveMarket.quoteDecimals));
   const volumeUsd = quoteUsd !== null ? volumeQuoteNum * quoteUsd : null;
 
-  const burnedWei = safeBigInt(market.totalBurned);
+  const burnedWei = safeBigInt(liveMarket.totalBurned);
   const burnedTokensNum = Number(formatUnits(burnedWei, 18));
   const burnedPctSupply = (burnedTokensNum / 1_000_000_000) * 100;
 
-  const dividendsNum = Number(formatUnits(safeBigInt(market.totalDividends), rewardDecimals));
+  const dividendsNum = Number(formatUnits(safeBigInt(liveMarket.totalDividends), rewardDecimals));
   const dividendsUsd = rewardUsd !== null && dividendsNum > 0 ? dividendsNum * rewardUsd : null;
 
   // Derive WebSocket Freshness Pill state
@@ -456,19 +540,22 @@ export function TerminalWorkspace({
   }, [live.freshness, live.connection]);
 
   // Anti-sniper live countdown state (extra fee above base protocol + creator fee)
-  const antiSniperEndSec = market.launchedAt + market.earlyBuyFeeWindow;
+  const antiSniperEndSec = liveMarket.launchedAt + liveMarket.earlyBuyFeeWindow;
   const antiSniperRemaining =
-    market.earlyBuyFeeWindow > 0 && nowSec !== null ? Math.max(0, antiSniperEndSec - nowSec) : 0;
+    liveMarket.earlyBuyFeeWindow > 0 && nowSec !== null ? Math.max(0, antiSniperEndSec - nowSec) : 0;
   const antiSniperActive = antiSniperRemaining > 0;
-  const extraSniperPips = Math.max(0, market.earlyBuyFeeStartPips - market.protocolFeePips - market.creatorFeePips);
+  const extraSniperPips = Math.max(
+    0,
+    liveMarket.earlyBuyFeeStartPips - liveMarket.protocolFeePips - liveMarket.creatorFeePips,
+  );
   const currentSniperPct =
-    antiSniperActive && market.earlyBuyFeeWindow > 0
-      ? ((extraSniperPips / 10_000) * antiSniperRemaining) / market.earlyBuyFeeWindow
+    antiSniperActive && liveMarket.earlyBuyFeeWindow > 0
+      ? ((extraSniperPips / 10_000) * antiSniperRemaining) / liveMarket.earlyBuyFeeWindow
       : 0;
 
-  const progressPct = Math.max(0, Math.min(100, market.graduationProgressBps / 100));
-  const vaultTaxPct = (market.creatorFeePips / 10_000).toFixed(2);
-  const protocolFeePct = (market.protocolFeePips / 10_000).toFixed(2);
+  const progressPct = Math.max(0, Math.min(100, liveMarket.graduationProgressBps / 100));
+  const vaultTaxPct = (liveMarket.creatorFeePips / 10_000).toFixed(2);
+  const protocolFeePct = (liveMarket.protocolFeePips / 10_000).toFixed(2);
 
   const shareIntentUrl = useMemo(() => {
     const shareText = `Trading $${market.symbol} (${market.name}) on @sentmarkets — Uniswap V4 on Kinetiq Elysium with permanently locked LP${
@@ -594,9 +681,9 @@ export function TerminalWorkspace({
               </div>
 
               <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                <span className="pill mono">{market.quoteSymbol} PAIR</span>
-                <span className={market.graduated ? "pill-up mono" : "pill-volt mono"}>
-                  {market.graduated ? "GRADUATED V4" : `${progressPct.toFixed(1)}% CURVE`}
+                <span className="pill mono">{liveMarket.quoteSymbol} PAIR</span>
+                <span className={liveMarket.graduated ? "pill-up mono" : "pill-volt mono"}>
+                  {liveMarket.graduated ? "GRADUATED V4" : `${progressPct.toFixed(1)}% CURVE`}
                 </span>
                 {market.holderBps > 0 && (
                   <span className="pill-stock mono">
@@ -685,11 +772,11 @@ export function TerminalWorkspace({
             label="Market Cap"
             value={
               formatUsdCompact(marketCapUsd) ??
-              `${formatCompactNumber(market.marketCapQuote)} ${market.quoteSymbol}`
+              `${formatCompactNumber(liveMarket.marketCapQuote)} ${liveMarket.quoteSymbol}`
             }
             sub={
               marketCapUsd !== null
-                ? `${formatCompactNumber(market.marketCapQuote)} ${market.quoteSymbol}`
+                ? `${formatCompactNumber(liveMarket.marketCapQuote)} ${liveMarket.quoteSymbol}`
                 : undefined
             }
           />
@@ -698,11 +785,11 @@ export function TerminalWorkspace({
             value={
               priceUsd !== null
                 ? `$${formatSpotNumber(priceUsd)}`
-                : `${formatSpotNumber(market.priceQuote)} ${market.quoteSymbol}`
+                : `${formatSpotNumber(liveMarket.priceQuote)} ${liveMarket.quoteSymbol}`
             }
             sub={
               priceUsd !== null
-                ? `${formatSpotNumber(market.priceQuote)} ${market.quoteSymbol}`
+                ? `${formatSpotNumber(liveMarket.priceQuote)} ${liveMarket.quoteSymbol}`
                 : undefined
             }
           />
@@ -811,22 +898,22 @@ export function TerminalWorkspace({
             fontSize: "12px",
           }}
         >
-          <span style={{ fontWeight: 700, color: market.graduated ? "var(--up)" : "var(--text)" }}>
-            {market.graduated ? "Graduation Milestone Reached · V4 Pool Active" : "Graduation Milestone"}
+          <span style={{ fontWeight: 700, color: liveMarket.graduated ? "var(--up)" : "var(--text)" }}>
+            {liveMarket.graduated ? "Graduation Milestone Reached · V4 Pool Active" : "Graduation Milestone"}
           </span>
           <div className="mono num" style={{ display: "flex", alignItems: "center", gap: "12px", fontSize: "11.5px" }}>
             <span style={{ color: "var(--text-dim)" }}>
-              Price Level {market.currentTick.toLocaleString("en-US")} → Target{" "}
-              {market.graduationTick.toLocaleString("en-US")}
+              Price Level {liveMarket.currentTick.toLocaleString("en-US")} → Target{" "}
+              {liveMarket.graduationTick.toLocaleString("en-US")}
             </span>
-            <strong style={{ color: market.graduated ? "var(--up)" : "var(--volt)" }}>
+            <strong style={{ color: liveMarket.graduated ? "var(--up)" : "var(--volt)" }}>
               {progressPct.toFixed(2)}%
             </strong>
           </div>
         </div>
         <div className="progress-track">
           <div
-            className={market.graduated ? "progress-fill-up" : "progress-fill"}
+            className={liveMarket.graduated ? "progress-fill-up" : "progress-fill"}
             style={{ width: `${progressPct}%` }}
           />
         </div>
@@ -1023,10 +1110,14 @@ export function TerminalWorkspace({
                         const quoteFormatted =
                           quoteNum >= 1000
                             ? formatCompactNumber(quoteNum, 2)
-                            : quoteNum.toLocaleString("en-US", {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 3,
-                              });
+                            : quoteNum > 0 && quoteNum < 0.0001
+                              ? "<0.0001"
+                              : quoteNum > 0 && quoteNum < 0.01
+                                ? quoteNum.toFixed(4)
+                                : quoteNum.toLocaleString("en-US", {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 3,
+                                  });
                         const tokenNum = Number(formatUnits(safeBigInt(s.tokenAmount), 18));
                         const tokenFormatted = formatCompactNumber(tokenNum, 2);
                         const feeNum = Number(formatUnits(totalFeeWei, market.quoteDecimals));
@@ -1297,8 +1388,8 @@ export function TerminalWorkspace({
 
         {/* RIGHT COLUMN (Sticky): Swap Panel + Dividend Vault Card */}
         <aside className="terminal-pane-trade" style={{ position: "sticky", top: "88px", display: "grid", gap: "16px" }}>
-          <SwapPanelV4 market={market} config={config} prices={prices} />
-          <DividendClaimCard market={market} config={config} />
+          <SwapPanelV4 market={liveMarket} config={config} prices={prices} />
+          <DividendClaimCard market={liveMarket} config={config} />
         </aside>
       </div>
     </div>

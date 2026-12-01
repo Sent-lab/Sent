@@ -86,9 +86,11 @@ export function useLive(channels: readonly Channel[]): LiveState {
         if ("freshness" in msg && msg.freshness) setFreshness(msg.freshness);
         if ("blockNumber" in msg && typeof msg.blockNumber === "string") lastBlock.current = msg.blockNumber;
         if (msg.type === "error" && DEGRADED_CODES.has(msg.code)) {
+          lastBlock.current = null;
           setConnection("degraded");
           return;
         }
+        if (msg.type === "hello" || msg.type === "freshness") return;
         setMessages((prev) => [msg, ...prev].slice(0, 100));
       };
 

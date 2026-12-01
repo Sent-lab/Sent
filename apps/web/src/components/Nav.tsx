@@ -115,15 +115,16 @@ export function Nav(): JSX.Element {
             + Launch Free
           </Link>
 
-          {wallet.wrongChain ? (
+          {wallet.address && wallet.wrongChain && (
             <button
               type="button"
-              onClick={() => void wallet.switchChain()}
+              onClick={() => void wallet.switchChain().catch(() => undefined)}
               className={styles.warnBtn}
             >
               Switch ({CHAIN_ID})
             </button>
-          ) : wallet.address ? (
+          )}
+          {wallet.address ? (
             <div style={{ position: "relative" }}>
               <button
                 type="button"

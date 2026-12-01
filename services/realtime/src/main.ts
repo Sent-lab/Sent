@@ -75,7 +75,13 @@ async function main(): Promise<void> {
       market?: string;
       account?: string;
       blockNumber?: string;
+      rollbackTo?: string;
     };
+
+    if (event.type === "reorg" && typeof event.rollbackTo === "string" && /^\d+$/.test(event.rollbackTo)) {
+      server.handleReorg(BigInt(event.rollbackTo));
+      return;
+    }
 
     if (typeof event.type !== "string" || typeof event.market !== "string") {
       console.warn("[realtime] ignoring an event with no type or market");
@@ -84,7 +90,9 @@ async function main(): Promise<void> {
 
     // The block travels with the message so a reconnecting client can ask to
     // resume from exactly where it stopped.
-    const blockNumber = BigInt(event.blockNumber ?? "0");
+    const blockNumber = typeof event.blockNumber === "string" && /^\d+$/.test(event.blockNumber)
+      ? BigInt(event.blockNumber)
+      : 0n;
 
     server.broadcast({
       // The gateway keys retention on the channel string, so it is built with
@@ -94,6 +102,14 @@ async function main(): Promise<void> {
       blockNumber,
       message: payload as ServerMessage,
     });
+
+    if (event.type === "launch") {
+      server.broadcast({
+        channel: channelKey({ kind: "explore" }),
+        blockNumber,
+        message: payload as ServerMessage,
+      });
+    }
 
     /*
      * Account-scoped delivery (§512).

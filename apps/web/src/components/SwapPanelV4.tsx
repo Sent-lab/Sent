@@ -95,6 +95,7 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
     | { readonly state: "pending"; readonly hash: `0x${string}` }
     | { readonly state: "confirmed"; readonly hash: `0x${string}` }
     | { readonly state: "reverted"; readonly hash: `0x${string}` }
+    | { readonly state: "timeout"; readonly hash: `0x${string}` }
     | null
   >(null);
 
@@ -140,15 +141,16 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
     [market.tokenIs0, market.token, market.quote, quoteAsset?.tickSpacing, config.contracts.hook],
   );
 
-  // Fetch connected wallet balances, gas HYPE, and router allowances on mount, every 10s, and after tx
+  // Fetch connected wallet balances, gas HYPE, and router allowances on mount, every 20s, and after tx
   useEffect(() => {
     const account = wallet.address;
+    // Always clear previous account's balances & allowances immediately on account/asset change
+    setNativeHypeBalance(null);
+    setQuoteBalance(null);
+    setTokenBalance(null);
+    setQuoteAllowance(null);
+    setTokenAllowance(null);
     if (!account) {
-      setNativeHypeBalance(null);
-      setQuoteBalance(null);
-      setTokenBalance(null);
-      setQuoteAllowance(null);
-      setTokenAllowance(null);
       return;
     }
 
@@ -319,26 +321,29 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
     return formatUsdCompact(q * quoteUsd);
   }, [quoteUsd, quoting, quotedOut, isBuy, market.quoteDecimals, market.priceQuote]);
 
-  // Live Price Impact % comparing effective quoteExactIn execution price vs spot priceQuote
+  // Live Price Impact % comparing pure AMM execution price (net of protocol/vault swap taxes) vs spot priceQuote
   const priceImpactPct = useMemo<number | null>(() => {
     if (quoting || quotedOut === null || quotedOut <= 0n || parsedRawIn <= 0n) return null;
     const spotPrice = market.priceQuote;
     if (!Number.isFinite(spotPrice) || spotPrice <= 0) return null;
+    const totalFees = (quotedProtocolFee ?? 0n) + (quotedVaultFee ?? 0n);
     if (isBuy) {
-      const quoteIn = Number(formatUnits(parsedRawIn, market.quoteDecimals));
+      const netQuoteInWei = parsedRawIn > totalFees ? parsedRawIn - totalFees : 0n;
+      const quoteIn = Number(formatUnits(netQuoteInWei, market.quoteDecimals));
       const tokensOut = Number(formatUnits(quotedOut, 18));
-      if (tokensOut <= 0) return null;
+      if (quoteIn <= 0 || tokensOut <= 0) return null;
       const effPrice = quoteIn / tokensOut;
       const impact = ((effPrice - spotPrice) / spotPrice) * 100;
       return Number.isFinite(impact) ? Math.max(0, impact) : null;
     }
     const tokensIn = Number(formatUnits(parsedRawIn, 18));
-    const quoteOut = Number(formatUnits(quotedOut, market.quoteDecimals));
+    const grossQuoteOutWei = quotedOut + totalFees;
+    const quoteOut = Number(formatUnits(grossQuoteOutWei, market.quoteDecimals));
     if (tokensIn <= 0) return null;
     const effPrice = quoteOut / tokensIn;
     const impact = ((spotPrice - effPrice) / spotPrice) * 100;
     return Number.isFinite(impact) ? Math.max(0, impact) : null;
-  }, [quoting, quotedOut, parsedRawIn, market.priceQuote, market.quoteDecimals, isBuy]);
+  }, [quoting, quotedOut, quotedProtocolFee, quotedVaultFee, parsedRawIn, market.priceQuote, market.quoteDecimals, isBuy]);
 
   const priceImpactColor =
     priceImpactPct === null
@@ -377,7 +382,9 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
   const alreadyApproved =
     !isNativeIn && parsedRawIn > 0n && activeAllowance !== null && activeAllowance >= parsedRawIn;
   const insufficientBalance =
-    Boolean(wallet.address) && activeBalance !== null && parsedRawIn > activeBalance;
+    Boolean(wallet.address) &&
+    activeBalance !== null &&
+    (parsedRawIn > activeBalance || (isNativeIn && parsedRawIn === activeBalance && activeBalance > 0n));
   const insufficientGas =
     Boolean(wallet.address) && nativeHypeBalance !== null && nativeHypeBalance === 0n;
   const instantBusy = instantStatus?.state === "signing" || instantStatus?.state === "pending";
@@ -388,7 +395,7 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
     parsedRawIn > 0n &&
     !insufficientBalance &&
     !insufficientGas &&
-    !(Boolean(wallet.address) && needsApproval);
+    !needsApproval;
   const maxBuyableQuote =
     quoteBalance !== null
       ? isNativeQuote
@@ -437,13 +444,15 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
       const hash = await wallet.sendIntent(nextIntent);
       setInstantStatus({ state: "pending", hash });
       const receipt = await wallet.waitForReceipt(hash);
-      if (receipt === "reverted") {
-        setInstantStatus({ state: "reverted", hash });
-        setError("Transaction reverted on-chain. Try higher slippage or retry.");
-      } else {
+      if (receipt === "confirmed") {
         setInstantStatus({ state: "confirmed", hash });
         setBalanceTick((n) => n + 1);
         setQuoteAttempt((n) => n + 1);
+      } else if (receipt === "reverted") {
+        setInstantStatus({ state: "reverted", hash });
+        setError("Transaction reverted on-chain. Try higher slippage or retry.");
+      } else {
+        setInstantStatus({ state: "timeout", hash });
       }
     } catch (err: unknown) {
       setInstantStatus(null);
@@ -986,19 +995,25 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
                 ? "1px solid rgba(52, 211, 153, 0.4)"
                 : instantStatus.state === "reverted"
                   ? "1px solid rgba(251, 113, 133, 0.4)"
-                  : "1px solid var(--volt-border)",
+                  : instantStatus.state === "timeout"
+                    ? "1px solid rgba(251, 191, 36, 0.4)"
+                    : "1px solid var(--volt-border)",
             background:
               instantStatus.state === "confirmed"
                 ? "rgba(52, 211, 153, 0.08)"
                 : instantStatus.state === "reverted"
                   ? "var(--down-dim)"
-                  : "var(--volt-dim)",
+                  : instantStatus.state === "timeout"
+                    ? "rgba(251, 191, 36, 0.08)"
+                    : "var(--volt-dim)",
             color:
               instantStatus.state === "confirmed"
                 ? "var(--up)"
                 : instantStatus.state === "reverted"
                   ? "var(--down)"
-                  : "var(--volt)",
+                  : instantStatus.state === "timeout"
+                    ? "var(--warn)"
+                    : "var(--volt)",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
@@ -1012,7 +1027,9 @@ export function SwapPanelV4({ market, config, prices }: Props): JSX.Element {
                 ? "Confirming on Elysium…"
                 : instantStatus.state === "confirmed"
                   ? "✓ Confirmed on Elysium"
-                  : "Transaction reverted"}
+                  : instantStatus.state === "timeout"
+                    ? "Submitted — check Explorer for final status"
+                    : "Transaction reverted"}
           </span>
           {"hash" in instantStatus && (
             <a

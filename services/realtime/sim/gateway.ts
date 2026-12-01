@@ -337,6 +337,29 @@ console.log("\n--- 6. Freshness envelope ---------------------------------------
 }
 
 // ---------------------------------------------------------------------------
+console.log("\n--- 7. Malformed frames never crash the gateway --------------------------");
+
+{
+  const gw = new Gateway();
+  const s = gw.open("fuzz");
+  const badSince = s.handle(
+    { type: "subscribe", channels: [{ kind: "market", market: MARKET }], sinceBlock: "not-a-number" } as never,
+    gw.buffer,
+    freshness,
+  );
+  check("non-numeric sinceBlock returns MALFORMED_MESSAGE", badSince.kind === "send" && badSince.messages[0]?.type === "error");
+
+  const badChannels = s.handle({ type: "subscribe" } as never, gw.buffer, freshness);
+  check("missing channels returns MALFORMED_MESSAGE", badChannels.kind === "send" && badChannels.messages[0]?.type === "error");
+
+  const badChannelShape = s.handle({ type: "subscribe", channels: [{ kind: "market" }] } as never, gw.buffer, freshness);
+  check("missing channel.market returns MALFORMED_MESSAGE", badChannelShape.kind === "send" && badChannelShape.messages[0]?.type === "error");
+
+  const unknownType = s.handle({ type: "bogus" } as never, gw.buffer, freshness);
+  check("unknown message type returns MALFORMED_MESSAGE", unknownType.kind === "send" && unknownType.messages[0]?.type === "error");
+}
+
+// ---------------------------------------------------------------------------
 
 console.log("\n" + "=".repeat(74));
 if (failures.length === 0) {

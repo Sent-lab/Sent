@@ -456,9 +456,9 @@ export function ReviewCalldataModal({ intent, onClose, onSuccess }: Props): JSX.
         )}
 
         <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end", paddingTop: "2px" }}>
-          {txStatus === "confirmed" ? (
+          {txStatus === "confirmed" || txStatus === "timeout" ? (
             <button type="button" onClick={onClose} className="btn-volt">
-              Done
+              {txStatus === "confirmed" ? "Done" : "Close"}
             </button>
           ) : (
             <>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { JSX } from "react";
+import { useRouter } from "next/navigation";
 import { erc20Abi, formatUnits } from "viem";
 import { findCuratedAsset } from "@sent/config";
 import {
@@ -73,7 +74,9 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
   const [unallocatedDividends, setUnallocatedDividends] = useState<bigint>(0n);
   const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
 
+  const router = useRouter();
   const [intent, setIntent] = useState<TransactionIntent | null>(null);
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [quotingFlush, setQuotingFlush] = useState(false);
   const [flushError, setFlushError] = useState<string | null>(null);
 
@@ -196,7 +199,7 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
       alive = false;
       clearInterval(timer);
     };
-  }, [market.vault, market.poolId, market.token, wallet.address, config.contracts.hook, client]);
+  }, [market.vault, market.poolId, market.token, wallet.address, config.contracts.hook, client, refreshNonce]);
 
   if (!market.vault) return null;
 
@@ -371,6 +374,9 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
           vault: vaultAddress,
           minBuybackOut,
           minRewardOut,
+          tokenSymbol: market.symbol,
+          rewardSymbol: market.rewardSymbol,
+          rewardDecimals: rewardDec,
         }),
       );
     } catch (err: unknown) {
@@ -744,7 +750,26 @@ export function DividendClaimCard({ market, config }: Props): JSX.Element | null
         </div>
       )}
 
-      <ReviewCalldataModal intent={intent} onClose={() => setIntent(null)} />
+      <ReviewCalldataModal
+        intent={intent}
+        onClose={() => setIntent(null)}
+        onSuccess={() => {
+          const kind = intent?.kind;
+          if (kind === "CLAIM_DIVIDENDS") {
+            setPendingDiv(0n);
+            setDivSnapshotMs(Date.now());
+          } else if (kind === "CLAIM_CREATOR_FEES") {
+            setClaimableCreator(0n);
+          } else if (kind === "FLUSH_VAULT") {
+            setPendingHookFees(0n);
+            setPendingBuffer(0n);
+          }
+          setRefreshNonce((n) => n + 1);
+          if (kind === "LOWER_FEE" || kind === "LOCK_FEE" || kind === "FLUSH_VAULT") {
+            router.refresh();
+          }
+        }}
+      />
     </section>
   );
 }

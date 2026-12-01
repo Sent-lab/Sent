@@ -56,11 +56,12 @@ export async function publish(db: Db, payload: unknown): Promise<void> {
     typeof value === "bigint" ? value.toString() : value,
   );
 
-  if (body.length > MAX_PAYLOAD) {
+  const byteLength = Buffer.byteLength(body, "utf8");
+  if (byteLength > MAX_PAYLOAD) {
     // Refused rather than truncated. PostgreSQL would reject it anyway, but with
     // an error naming a byte count rather than the event that caused it.
     throw new RangeError(
-      `publish: payload is ${body.length} bytes, over the ${MAX_PAYLOAD}-byte NOTIFY limit`,
+      `publish: payload is ${byteLength} bytes, over the ${MAX_PAYLOAD}-byte NOTIFY limit`,
     );
   }
 

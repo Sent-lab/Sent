@@ -72,6 +72,8 @@ export interface VaultEventRow {
 export interface FlywheelQuoteTotals {
   readonly quote: `0x${string}`;
   readonly buybackQuote: bigint;
+  readonly buybackSpentQuote?: bigint;
+  readonly pendingBuybackQuote?: bigint;
   readonly marketingQuote: bigint;
   readonly treasuryQuote: bigint;
 }
@@ -134,6 +136,17 @@ export async function rollbackTo(db: Db, safeBlock: bigint): Promise<void> {
   await db.query("DELETE FROM protocol_flywheel_events WHERE block_number > $1", [b]);
   await db.query("DELETE FROM markets WHERE launched_at_block > $1", [b]);
   await db.query("DELETE FROM blocks WHERE number > $1", [b]);
+  // Recompute remaining market aggregates from surviving swaps & vault_events
+  await db.query(
+    `UPDATE markets m
+     SET volume_quote = COALESCE((SELECT SUM(s.quote_amount) FROM swaps s WHERE s.pool_id = m.pool_id), 0),
+         swap_count = COALESCE((SELECT COUNT(*)::INT FROM swaps s WHERE s.pool_id = m.pool_id), 0),
+         current_tick = COALESCE((SELECT s.tick_after FROM swaps s WHERE s.pool_id = m.pool_id ORDER BY s.block_number DESC, s.log_index DESC LIMIT 1), m.start_tick),
+         total_burned = COALESCE((SELECT SUM(v.amount_b) FROM vault_events v WHERE v.pool_id = m.pool_id AND v.kind = 'BUYBACK_BURN'), 0),
+         total_dividends = COALESCE((SELECT SUM(v.amount_a) FROM vault_events v WHERE v.pool_id = m.pool_id AND v.kind = 'DIVIDENDS_STREAMED'), 0),
+         last_block = LEAST(m.last_block, $1::BIGINT)`,
+    [b],
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -254,6 +267,10 @@ export async function updateCreatorFee(
   } else {
     await db.query("UPDATE markets SET creator_fee_pips = $2 WHERE pool_id = $1", [toBytes(poolId), newFeePips]);
   }
+}
+
+export async function updatePoolCreator(db: Db, poolId: string, newCreator: string): Promise<void> {
+  await db.query("UPDATE markets SET creator = $2 WHERE pool_id = $1", [toBytes(poolId), toBytes(newCreator)]);
 }
 
 export async function insertVaultEvent(
@@ -380,8 +397,11 @@ export async function listMarkets(
   if (opts.filter === "graduated") where.push("graduated = TRUE");
   if (opts.filter === "stocks_dividend") where.push("holder_bps > 0");
   const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
-  const order = opts.sort === "volume" ? "volume_quote DESC, launched_at DESC" : "launched_at DESC";
-  const limit = Math.max(1, Math.min(opts.limit ?? 100, 500));
+  const order =
+    opts.sort === "volume"
+      ? "(volume_quote / POWER(10::NUMERIC, quote_decimals)) DESC, launched_at DESC"
+      : "launched_at DESC";
+  const limit = Math.max(1, Math.min(Math.trunc(opts.limit ?? 100) || 100, 500));
 
   const rows = await db.query<Record<string, unknown>>(
     `SELECT * FROM markets ${clause} ORDER BY ${order} LIMIT $1`,
@@ -400,7 +420,7 @@ export async function getMarketByTokenOrPool(db: Db, idOrToken: string): Promise
 export async function listSwaps(db: Db, poolId: string, limit = 80): Promise<SwapRow[]> {
   const rows = await db.query<Record<string, unknown>>(
     `SELECT * FROM swaps WHERE pool_id = $1 ORDER BY block_number DESC, log_index DESC LIMIT $2`,
-    [toBytes(poolId), Math.max(1, Math.min(limit, 500))],
+    [toBytes(poolId), Math.max(1, Math.min(Math.trunc(limit) || 80, 500))],
   );
   return rows.map((r) => ({
     blockNumber: big(r.block_number, "block_number"),
@@ -472,7 +492,7 @@ export async function listSwapsInBlockRange(
      WHERE s.block_number >= $1 AND s.block_number <= $2
      ORDER BY s.block_number ASC, s.log_index ASC
      LIMIT $3`,
-    [fromBlock.toString(), toBlock.toString(), Math.max(1, Math.min(limit, 2000))],
+    [fromBlock.toString(), toBlock.toString(), Math.max(1, Math.min(Math.trunc(limit) || 1000, 2000))],
   );
   return rows.map((r) => ({
     blockNumber: big(r.block_number, "block_number"),
@@ -495,7 +515,7 @@ export async function listSwapsInBlockRange(
 export async function listVaultEvents(db: Db, poolId: string, limit = 60): Promise<VaultEventRow[]> {
   const rows = await db.query<Record<string, unknown>>(
     `SELECT * FROM vault_events WHERE pool_id = $1 ORDER BY block_number DESC, log_index DESC LIMIT $2`,
-    [toBytes(poolId), Math.max(1, Math.min(limit, 250))],
+    [toBytes(poolId), Math.max(1, Math.min(Math.trunc(limit) || 60, 250))],
   );
   return rows.map((r) => ({
     blockNumber: big(r.block_number, "block_number"),
@@ -525,21 +545,28 @@ export async function getFlywheelSummary(db: Db): Promise<FlywheelSummary> {
     db.query<Record<string, unknown>>(
       `SELECT
          quote,
-         COALESCE(SUM(amount_a), 0)::TEXT AS buyback_quote,
-         COALESCE(SUM(amount_b), 0)::TEXT AS marketing_quote,
-         COALESCE(SUM(amount_c), 0)::TEXT AS treasury_quote
+         COALESCE(SUM(CASE WHEN kind = 'ALLOCATED' THEN amount_a ELSE 0 END), 0)::TEXT AS buyback_quote,
+         COALESCE(SUM(CASE WHEN kind = 'SENT_BURNED' THEN amount_a ELSE 0 END), 0)::TEXT AS buyback_spent_quote,
+         COALESCE(SUM(CASE WHEN kind = 'ALLOCATED' THEN amount_b ELSE 0 END), 0)::TEXT AS marketing_quote,
+         COALESCE(SUM(CASE WHEN kind = 'ALLOCATED' THEN amount_c ELSE 0 END), 0)::TEXT AS treasury_quote
        FROM protocol_flywheel_events
-       WHERE kind = 'ALLOCATED'
+       WHERE kind IN ('ALLOCATED', 'SENT_BURNED')
        GROUP BY quote
        ORDER BY quote ASC`,
     ),
   ]);
-  const byQuote: FlywheelQuoteTotals[] = byQuoteRows.map((r) => ({
-    quote: addr(r.quote, "quote"),
-    buybackQuote: big(r.buyback_quote, "buyback_quote"),
-    marketingQuote: big(r.marketing_quote, "marketing_quote"),
-    treasuryQuote: big(r.treasury_quote, "treasury_quote"),
-  }));
+  const byQuote: FlywheelQuoteTotals[] = byQuoteRows.map((r) => {
+    const buybackQuote = big(r.buyback_quote, "buyback_quote");
+    const buybackSpentQuote = big(r.buyback_spent_quote, "buyback_spent_quote");
+    return {
+      quote: addr(r.quote, "quote"),
+      buybackQuote,
+      buybackSpentQuote,
+      pendingBuybackQuote: buybackQuote > buybackSpentQuote ? buybackQuote - buybackSpentQuote : 0n,
+      marketingQuote: big(r.marketing_quote, "marketing_quote"),
+      treasuryQuote: big(r.treasury_quote, "treasury_quote"),
+    };
+  });
   if (row === null) {
     return {
       totalSentBurned: 0n,

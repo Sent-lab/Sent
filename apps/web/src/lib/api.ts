@@ -211,12 +211,12 @@ export async function getMarkets(opts?: {
 }
 
 export async function getMarket(id: string): Promise<MarketView | null> {
-  const data = await fetchJson<{ market: MarketView }>(`/v1/markets/${id}`);
+  const data = await fetchJson<{ market: MarketView }>(`/v1/markets/${encodeURIComponent(id)}`);
   return data?.market ?? null;
 }
 
 export async function getSwaps(id: string, limit = 50): Promise<SwapView[]> {
-  const data = await fetchJson<{ swaps: SwapView[] }>(`/v1/markets/${id}/swaps?limit=${limit}`);
+  const data = await fetchJson<{ swaps: SwapView[] }>(`/v1/markets/${encodeURIComponent(id)}/swaps?limit=${limit}`);
   return data?.swaps ?? [];
 }
 
@@ -243,7 +243,7 @@ export async function getHealth(): Promise<HealthView | null> {
 
 export async function getCandles(id: string, interval = 300, limit = 200): Promise<CandleView[]> {
   const data = await fetchJson<{ candles: CandleView[] }>(
-    `/v1/markets/${id}/candles?interval=${interval}&limit=${limit}`,
+    `/v1/markets/${encodeURIComponent(id)}/candles?interval=${interval}&limit=${limit}`,
   );
   return data?.candles ?? [];
 }
@@ -281,7 +281,7 @@ export async function getPrices(): Promise<PriceSnapshot> {
 }
 
 export async function getVaultEvents(id: string, limit = 60): Promise<VaultEventView[]> {
-  const data = await fetchJson<{ events: VaultEventView[] }>(`/v1/markets/${id}/events?limit=${limit}`);
+  const data = await fetchJson<{ events: VaultEventView[] }>(`/v1/markets/${encodeURIComponent(id)}/events?limit=${limit}`);
   return data?.events ?? [];
 }
 
@@ -303,8 +303,9 @@ export function formatUsdCompact(usd: number | null | undefined): string | null 
   if (usd >= 1_000_000) return `$${(usd / 1_000_000).toFixed(2)}M`;
   if (usd >= 1_000) return `$${(usd / 1_000).toFixed(2)}K`;
   if (usd >= 1) return `$${usd.toFixed(2)}`;
-  if (usd >= 0.01) return `$${usd.toFixed(4)}`;
-  return `$${usd.toExponential(2)}`;
+  if (usd >= 0.0001) return `$${usd.toFixed(4)}`;
+  if (usd >= 0.000001) return `$${usd.toFixed(6)}`;
+  return "<$0.000001";
 }
 
 export async function getFlywheel(): Promise<FlywheelView> {

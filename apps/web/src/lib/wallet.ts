@@ -21,6 +21,7 @@ import {
   type DiscoveredWallet,
   type Eip1193Provider,
 } from "./injectedWallets.ts";
+import { getElysiumPublicClient } from "./rpc.ts";
 
 export const CHAIN_ID = Number(process.env.NEXT_PUBLIC_CHAIN_ID || ELYSIUM_MAINNET_CHAIN_ID);
 
@@ -155,12 +156,14 @@ function bindProvider(wallet: DiscoveredWallet): void {
   activeProvider = wallet.provider;
 
   accountsHandler = (accs: unknown) => {
+    if (readStorage(DISCONNECTED_KEY) === "1") return;
     const list = Array.isArray(accs) ? (accs as string[]) : [];
     const nextAddr = list[0] ? (list[0].toLowerCase() as `0x${string}`) : null;
     if (nextAddr === null) writeStorage(DISCONNECTED_KEY, "1");
     emit({ address: nextAddr, error: null });
   };
   chainHandler = (raw: unknown) => {
+    if (readStorage(DISCONNECTED_KEY) === "1") return;
     const cid = parseChainId(raw);
     emit({ chainId: cid, wrongChain: cid !== null && cid !== CHAIN_ID, error: null });
   };
@@ -252,15 +255,18 @@ async function connectWallet(walletId?: string): Promise<void> {
   } catch (err) {
     emit({
       connecting: false,
-      error: err instanceof Error ? err.message : "Wallet connection rejected",
+      error: formatWalletError(err, "Wallet connection rejected"),
     });
   }
 }
 
 function disconnectWallet(): void {
   writeStorage(DISCONNECTED_KEY, "1");
+  detachProviderListeners();
+  activeProvider = null;
   emit({
     address: null,
+    chainId: null,
     wrongChain: false,
     connecting: false,
     error: null,
@@ -277,11 +283,12 @@ async function switchToChain(targetChainId: number = CHAIN_ID): Promise<void> {
       params: [{ chainId: hexChainId }],
     });
   } catch (err: unknown) {
-    const code =
-      typeof err === "object" && err !== null && "code" in err
-        ? (err as { code?: number }).code
-        : undefined;
-    if (code === 4902) {
+    const errObj = typeof err === "object" && err !== null ? (err as {
+      code?: unknown;
+      data?: { originalError?: { code?: unknown } };
+    }) : null;
+    const code = errObj?.code ?? errObj?.data?.originalError?.code;
+    if (code === 4902 || code === "4902") {
       const isTestnet = targetChainId === ELYSIUM_TESTNET_CHAIN_ID;
       await activeProvider.request({
         method: "wallet_addEthereumChain",
@@ -333,21 +340,29 @@ async function sendIntent(intent: TransactionIntent): Promise<`0x${string}`> {
 }
 
 async function waitForReceipt(txHash: `0x${string}`, timeoutMs = 30_000): Promise<ReceiptStatus> {
-  if (!activeProvider) return "timeout";
+  const publicClient = getElysiumPublicClient(CHAIN_ID);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    try {
-      const receipt = (await activeProvider.request({
-        method: "eth_getTransactionReceipt",
-        params: [txHash],
-      })) as { status?: string } | null;
-      if (receipt !== null) {
-        return receipt.status === "0x1" ? "confirmed" : "reverted";
+    if (activeProvider) {
+      try {
+        const receipt = (await activeProvider.request({
+          method: "eth_getTransactionReceipt",
+          params: [txHash],
+        })) as { status?: string } | null;
+        if (receipt !== null) {
+          return receipt.status === "0x1" ? "confirmed" : "reverted";
+        }
+      } catch {
+        // Fallback to public RPC below
       }
-    } catch {
-      // Transient RPC poll error — keep polling until deadline
     }
-    await new Promise((r) => setTimeout(r, 1_000));
+    try {
+      const receipt = await publicClient.getTransactionReceipt({ hash: txHash });
+      return receipt.status === "success" ? "confirmed" : "reverted";
+    } catch {
+      // Receipt not yet mined or transient RPC error — keep polling until deadline
+    }
+    await new Promise((r) => setTimeout(r, 1_200));
   }
   return "timeout";
 }
