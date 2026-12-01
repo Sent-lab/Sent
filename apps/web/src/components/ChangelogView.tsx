@@ -31,24 +31,24 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
     highlight: true,
     items: [
       {
-        title: "Native In-App Bridge & All-Asset Swap",
+        title: "Screener & Ecosystem Indexing",
         description:
-          "Bridge cross-chain directly into Elysium (99901) via Relay and swap seamlessly across HYPE, KNTQ, USDC, wNVDAx, wSPYx, EQTSLA, wQQQx, and EQSPCX natively inside sentmarkets.com — zero external bridge or DEX tabs.",
-      },
-      {
-        title: "24/7 Autonomous Keeper & One-Click Vault Flush",
-        description:
-          "Automated MEV-chunked vault execution for Buyback & Burn and 1-hour streaming Stock Dividends, paired with a permissionless Flush Vault action directly on every token terminal.",
-      },
-      {
-        title: "Multi-Quote 2-Hop Buyback Routing",
-        description:
-          "Enable USDC and tokenized stock pairs (wNVDAx, wSPYx, EQTSLA) to route protocol fees cleanly across Elysium V4 pools so every quote pair fuels on-chain buybacks & burns.",
+          "Completing native Elysium indexing across GMGN, DEX Screener, GeckoTerminal, and portfolio trackers via our live Token List, metadata, and DEX event adapters.",
       },
       {
         title: "Live Launch, Graduation & Burn Alerts",
         description:
-          "Real-time @sentmarkets X and Telegram dispatchers broadcasting new launches, curve graduations, and verified on-chain burn milestones as blocks finalize.",
+          "Real-time @sentmarkets X and Telegram bots broadcasting new launches, curve graduations, and verified on-chain $SENT burn milestones as blocks finalize.",
+      },
+      {
+        title: "Native In-App Bridge & All-Asset Swap",
+        description:
+          "Bridge cross-chain directly into Elysium (99901) via Relay and swap seamlessly across HYPE, KNTQ, USDC, wNVDAx, wSPYx, EQTSLA, wQQQx, and EQSPCX natively inside sentmarkets.com.",
+      },
+      {
+        title: "Top Holders & Creator Analytics",
+        description:
+          "Live on-chain holder leaderboards, supply concentration metrics, creator launch histories, and lifetime fee and Stock Dividend attribution.",
       },
     ],
   },
@@ -56,11 +56,6 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
     tag: "LATER",
     heading: "Creator & trader scale",
     items: [
-      {
-        title: "Top Holders & Creator Analytics",
-        description:
-          "Live on-chain holder leaderboards, supply concentration metrics, and creator launch histories with lifetime fee and Stock Dividend attribution.",
-      },
       {
         title: "Pro Terminal Execution & Live PnL",
         description:
@@ -70,6 +65,11 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
         title: "Dedicated High-Throughput RPC & Edge Indexing",
         description:
           "Dedicated Conduit RPC lanes and edge-cached OHLCV candle pipelines engineered to sustain thousands of concurrent traders at Elysium's 108ms block cadence.",
+      },
+      {
+        title: "Creator Verification & Ecosystem Grants",
+        description:
+          "Verified builder profiles, transparent on-chain launch track records, and $SENT ecosystem incentives for high-conviction Elysium teams.",
       },
     ],
   },
@@ -97,6 +97,46 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
 ];
 
 const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  {
+    date: "2026-12-02",
+    title: "Official $SENT Launch, Dual-Burn Flywheel & 24/7 Multi-Asset Keeper",
+    bullets: [
+      {
+        prefix: "Official $SENT:",
+        text: "Launched and graduated Sent Markets ($SENT · 0xe9cc9A41...BaA3) on Elysium Mainnet with 100% of its 1% vault tax routed to Buyback & Burn (0xdead) and permanently locked on-chain via lockCreatorFee().",
+      },
+      {
+        prefix: "Dual-Burn Flywheel:",
+        text: "Wired ProtocolFeeVault (50% $SENT Buyback & Burn / 30% Marketing / 20% Treasury) to the live $SENT pool, added Official Protocol Token verification badges, and shipped unified Dual-Burn tracking on /flywheel.",
+      },
+      {
+        prefix: "Autonomous Keeper:",
+        text: "Activated the 24/7 Multicall3-batched keeper executing MEV-protected buybacks and 1-hour streaming Stock Dividends across 14 directed 2-hop V4 routes (HYPE, KNTQ, USDC, wNVDAx, wSPYx, EQTSLA).",
+      },
+      {
+        prefix: "Discovery & Charts:",
+        text: "Aligned Home Discover and /explore with 15-second live sync, Quote Pair and About to Graduate filters, live WebSocket header KPI overlays, and clean TradingView v5 Y-axis auto-scaling.",
+      },
+    ],
+  },
+  {
+    date: "2026-12-02",
+    title: "Pre-TGE Security Hardening, Instant Swap & Public Screener Adapters",
+    bullets: [
+      {
+        prefix: "Wallet & Execution:",
+        text: "Shipped EIP-6963 multi-wallet discovery (Rabby, MetaMask, OKX, Coinbase), opt-in 1-click Instant Swap, net-of-tax price impact math, and Multicall3 browser RPC batching.",
+      },
+      {
+        prefix: "Screener Adapters:",
+        text: "Published open CORS endpoints for external indexers and aggregators: /v1/tokenlist.json, /v1/markets/:id/metadata, /v1/markets/:id/image, and full /v1/dexscreener/* adapters.",
+      },
+      {
+        prefix: "Indexer & Gateway:",
+        text: "Hardened WebSocket payload validation (16KB cap) and rate limiting, enabled same-batch vault discovery, resolved real trader tx.from on router swaps, and switched the worker to continuous queue draining with reorg-safe rollbacks.",
+      },
+    ],
+  },
   {
     date: "2026-11-30",
     title: "Live at sentmarkets.com & Genesis Launch",

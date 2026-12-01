@@ -5,6 +5,19 @@ Live web view: [sentmarkets.com/changelog](https://sentmarkets.com/changelog#cha
 
 ---
 
+## 2026-12-02 — Official `$SENT` Launch, Dual-Burn Flywheel & 24/7 Multi-Asset Keeper
+
+- **Official `$SENT`:** Launched and graduated `Sent Markets` (`$SENT` · `0xe9cc9A41...BaA3`) on Elysium Mainnet with `100%` of its `1%` vault tax routed to Buyback & Burn (`0xdead`) and permanently locked on-chain via `lockCreatorFee()`.
+- **Dual-Burn Flywheel:** Wired `ProtocolFeeVault` (`50%` `$SENT` Buyback & Burn / `30%` Marketing / `20%` Treasury) to the live `$SENT` pool, added `✓ OFFICIAL` protocol token verification badges, and shipped unified Dual-Burn tracking on `/flywheel`.
+- **Autonomous Keeper:** Activated the 24/7 `Multicall3`-batched keeper executing MEV-protected buybacks and 1-hour streaming Stock Dividends across 14 directed 2-hop V4 routes (`HYPE`, `KNTQ`, `USDC`, `wNVDAx`, `wSPYx`, `EQTSLA`).
+- **Discovery & Charts:** Aligned Home Discover and `/explore` with 15-second live sync, `Quote Pair` and `About to Graduate` filters, live WebSocket header KPI overlays, and clean TradingView v5 Y-axis auto-scaling.
+
+## 2026-12-02 — Pre-TGE Security Hardening, Instant Swap & Public Screener Adapters
+
+- **Wallet & Execution:** Shipped EIP-6963 multi-wallet discovery (Rabby, MetaMask, OKX, Coinbase), opt-in 1-click Instant Swap, net-of-tax price impact math, and `Multicall3` browser RPC batching.
+- **Screener Adapters:** Published open CORS endpoints for external indexers and aggregators: `/v1/tokenlist.json`, `/v1/markets/:id/metadata`, `/v1/markets/:id/image`, and full `/v1/dexscreener/*` adapters.
+- **Indexer & Gateway:** Hardened WebSocket payload validation (`16KB` cap) and rate limiting, enabled same-batch vault discovery, resolved real trader `tx.from` on router swaps, and switched the worker to continuous queue draining with reorg-safe rollbacks.
+
 ## 2026-11-30 — Live at `sentmarkets.com` & Genesis Launch
 
 - **Production:** Deployed the full 5-service Elysium Mainnet stack (`Postgres`, combined `indexer + worker`, `api`, `realtime`, `web`) with verified TLS certificates on `sentmarkets.com`, `api.sentmarkets.com`, and `wss://ws.sentmarkets.com` (`lagBlocks: 0`).

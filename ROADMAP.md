@@ -7,23 +7,23 @@ Live web view: [sentmarkets.com/changelog](https://sentmarkets.com/changelog#roa
 
 ## Next — Up now
 
-- **Native In-App Bridge & All-Asset Swap**  
-  Bridge cross-chain directly into Elysium (`99901`) via Relay and swap seamlessly across `HYPE`, `KNTQ`, `USDC`, `wNVDAx`, `wSPYx`, `EQTSLA`, `wQQQx`, and `EQSPCX` natively inside `sentmarkets.com` — no bouncing out to external bridge or DEX tabs.
-- **24/7 Autonomous Keeper & One-Click Vault Flush**  
-  Automated MEV-chunked vault execution for Buyback & Burn and 1-hour streaming Stock Dividends, paired with a permissionless `Flush Vault` control directly on every token terminal.
-- **Multi-Quote 2-Hop Buyback Routing**  
-  Enable `USDC` and tokenized stock pairs (`wNVDAx`, `wSPYx`, `EQTSLA`) to route protocol fees smoothly through Elysium V4 pools so every quote asset feeds on-chain buybacks & burns.
+- **Screener & Ecosystem Indexing**  
+  Completing native Elysium indexing across GMGN, DEX Screener, GeckoTerminal, and portfolio trackers via our live Token List, metadata, and DEX event adapters.
 - **Live Launch, Graduation & Burn Alerts**  
-  Real-time [@sentmarkets](https://x.com/sentmarkets) X and Telegram dispatchers broadcasting new launches, curve graduations, and verified burn milestones as they confirm on-chain.
+  Real-time [@sentmarkets](https://x.com/sentmarkets) X and Telegram bots broadcasting new launches, curve graduations, and verified on-chain `$SENT` burn milestones as blocks finalize.
+- **Native In-App Bridge & All-Asset Swap**  
+  Bridge cross-chain directly into Elysium (`99901`) via Relay and swap seamlessly across `HYPE`, `KNTQ`, `USDC`, `wNVDAx`, `wSPYx`, `EQTSLA`, `wQQQx`, and `EQSPCX` natively inside `sentmarkets.com`.
+- **Top Holders & Creator Analytics**  
+  Live on-chain holder leaderboards, supply concentration metrics, creator launch histories, and lifetime fee & Stock Dividend attribution.
 
 ## Later — Creator & trader scale
 
-- **Top Holders & Creator Analytics**  
-  Live on-chain holder leaderboards, supply concentration metrics, and verified creator launch history with lifetime fee & dividend attribution.
 - **Pro Terminal Execution & Live PnL**  
   Customizable quick-buy shortcuts, real-time unrealized PnL tracking inside `/portfolio`, and wallet-scoped trade history feeds.
 - **Dedicated High-Throughput RPC & Edge Indexing**  
-  Dedicated Conduit RPC lanes and edge-cached candle pipelines built to sustain thousands of concurrent Elysium traders at 108ms block cadence.
+  Dedicated Conduit RPC lanes and edge-cached OHLCV candle pipelines engineered to sustain thousands of concurrent traders at Elysium's 108ms block cadence.
+- **Creator Verification & Ecosystem Grants**  
+  Verified builder profiles, transparent on-chain launch track records, and `$SENT` ecosystem incentives for high-conviction Elysium teams.
 
 ## Exploring — Ideas we're testing
 
