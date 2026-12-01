@@ -119,7 +119,20 @@ export function MarketCard({ market, prices }: MarketCardProps): JSX.Element {
             </div>
           )}
 
-          <div style={{ minWidth: 0, display: "grid", gap: "2px" }}>
+          <div style={{ minWidth: 0, display: "grid", gap: "3px" }}>
+            <div
+              style={{
+                fontWeight: 800,
+                fontSize: "16px",
+                letterSpacing: "-0.02em",
+                color: "var(--text)",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              ${market.symbol}
+            </div>
             <div
               style={{
                 display: "flex",
@@ -130,42 +143,29 @@ export function MarketCard({ market, prices }: MarketCardProps): JSX.Element {
             >
               <span
                 style={{
-                  fontWeight: 800,
-                  fontSize: "16px",
-                  letterSpacing: "-0.02em",
-                  color: "var(--text)",
+                  fontSize: "12px",
+                  color: "var(--text-dim)",
                   whiteSpace: "nowrap",
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                 }}
               >
-                ${market.symbol}
+                {market.name}
               </span>
               {isOfficialSent && (
                 <span
                   className="pill-volt mono"
                   style={{
-                    padding: "2px 7px",
-                    fontSize: "9.5px",
+                    padding: "1px 6px",
+                    fontSize: "9px",
                     fontWeight: 800,
-                    letterSpacing: "0.06em",
+                    letterSpacing: "0.05em",
                     flexShrink: 0,
                   }}
                 >
                   ✓ OFFICIAL
                 </span>
               )}
-            </div>
-            <div
-              style={{
-                fontSize: "12px",
-                color: "var(--text-dim)",
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-              }}
-            >
-              {market.name}
             </div>
           </div>
         </div>

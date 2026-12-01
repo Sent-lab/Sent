@@ -199,7 +199,7 @@ export function ExploreBoard({
       return b.launchedAt - a.launchedAt;
     });
 
-    return compact ? sorted.slice(0, 6) : sorted;
+    return compact ? sorted.slice(0, 8) : sorted;
   }, [initialMarkets, prices, query, filter, pairFilter, sort, compact, watchlist]);
 
   return (
@@ -381,9 +381,8 @@ export function ExploreBoard({
           </div>
         </div>
 
-        {/* Compact Quote Pair Filter Strip (full Explore view only) */}
-        {!compact && (
-          <div
+        {/* Quote Pair Filter Strip — consistent across Home Discover & Markets */}
+        <div
             style={{
               display: "flex",
               alignItems: "center",
@@ -431,7 +430,6 @@ export function ExploreBoard({
               );
             })}
           </div>
-        )}
       </div>
 
       {/* Content */}
