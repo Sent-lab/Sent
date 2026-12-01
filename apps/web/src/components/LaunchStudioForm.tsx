@@ -61,13 +61,16 @@ function clampUtf8Bytes(value: string, maxBytes: number): string {
   return out;
 }
 
+const TWO_HOP_HUB_SYMBOLS = new Set(["HYPE", "USDC", "KNTQ"]);
+
 function getAllowedRewards(quote: CuratedQuoteAsset): readonly CuratedQuoteAsset[] {
-  if (quote.address.toLowerCase() === NATIVE_HYPE_ADDRESS) {
+  // HYPE, USDC, and KNTQ have live 1-hop & 2-hop routes to all enabled stock/crypto rewards on SentFactory
+  if (quote.address.toLowerCase() === NATIVE_HYPE_ADDRESS || TWO_HOP_HUB_SYMBOLS.has(quote.symbol)) {
     return STOCK_REWARDS_99901;
   }
   if (quote.dividendRewardEnabled) {
-    const hypeAsset = CURATED_QUOTES_99901.find((a) => a.native) ?? CURATED_QUOTES_99901[0]!;
-    return [quote, hypeAsset];
+    const hubs = CURATED_QUOTES_99901.filter((a) => TWO_HOP_HUB_SYMBOLS.has(a.symbol));
+    return [quote, ...hubs];
   }
   return [quote];
 }

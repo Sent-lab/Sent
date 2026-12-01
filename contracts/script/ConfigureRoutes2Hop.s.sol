@@ -9,11 +9,11 @@ import {SentFactory} from "../src/SentFactory.sol";
 /// @notice Configures 2-hop reward routes (Quote -> HYPE -> Stock/Quote) and MEV swap chunk caps
 ///         on an existing SentFactory deployment on Kinetiq Elysium Mainnet (99901).
 ///
-///         Dry-run (no key needed, simulates as factory.owner()):
-///           forge script script/ConfigureRoutes2Hop.s.sol --fork-url https://rpc.elysium.kinetiq.xyz -vv
+///         Dry-run (simulates as factory.owner()):
+///           forge script script/ConfigureRoutes2Hop.s.sol --fork-url https://rpc.elysium.kinetiq.xyz --sender 0x673464a30Ab9C9195547a659a90C736ac17e715c -vv
 ///
-///         Broadcast (requires owner PRIVATE_KEY):
-///           forge script script/ConfigureRoutes2Hop.s.sol --rpc-url https://rpc.elysium.kinetiq.xyz --broadcast -vv
+///         Broadcast (safe interactive prompt, no key saved to disk or shell history):
+///           forge script script/ConfigureRoutes2Hop.s.sol --rpc-url https://rpc.elysium.kinetiq.xyz --broadcast --interactive -vv
 contract ConfigureRoutes2Hop is Script {
     address constant DEFAULT_FACTORY = 0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7;
 
@@ -34,7 +34,7 @@ contract ConfigureRoutes2Hop is Script {
         if (pk != 0) {
             vm.startBroadcast(pk);
         } else {
-            vm.startPrank(factory.owner());
+            vm.startBroadcast();
         }
 
         // Bidirectional 2-hop routes via native HYPE (fee=3000, tickSpacing=60, hooks=0x0)
@@ -54,11 +54,7 @@ contract ConfigureRoutes2Hop is Script {
         factory.setMaxSwapChunk(WQQQX, 5 ether);
         factory.setMaxSwapChunk(EQSPCX, 50e8);
 
-        if (pk != 0) {
-            vm.stopBroadcast();
-        } else {
-            vm.stopPrank();
-        }
+        vm.stopBroadcast();
 
         // Post-condition sanity checks
         RouteConfig memory kntqToNvda = factory.getRewardRoute(KNTQ, WNVDAX);
