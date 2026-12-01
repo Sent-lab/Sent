@@ -1,11 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { formatUnits } from "viem";
 import { findCuratedAsset } from "@sent/config";
 import {
   formatUsdCompact,
+  getMarkets,
+  getPrices,
   resolveUsdPrice,
   type MarketView,
   type PriceSnapshot,
@@ -158,22 +160,58 @@ export function ExploreBoard({
   prices,
 }: ExploreBoardProps): JSX.Element {
   const watchlist = useWatchlist();
+  const [markets, setMarkets] = useState<readonly MarketView[]>(initialMarkets);
+  const [livePrices, setLivePrices] = useState<PriceSnapshot | undefined>(prices);
   const [query, setQuery] = useState<string>("");
   const [filter, setFilter] = useState<FilterKey>(() => parseFilter(initialFilter));
   const [pairFilter, setPairFilter] = useState<PairFilterKey>("all");
   const [sort, setSort] = useState<SortKey>(() => parseSort(initialSort));
   const [view, setView] = useState<ViewMode>("grid");
 
+  useEffect(() => {
+    setMarkets(initialMarkets);
+  }, [initialMarkets]);
+
+  useEffect(() => {
+    setLivePrices(prices);
+  }, [prices]);
+
+  // Keep Home Discover & Explore Markets synced live every 15s (zero stale SSR cache drift)
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => {
+      void Promise.all([getMarkets({ sort: "volume", limit: 100 }), getPrices()])
+        .then(([nextMarkets, nextPrices]) => {
+          if (!alive) return;
+          if (nextMarkets.length > 0) setMarkets(nextMarkets);
+          setLivePrices(nextPrices);
+        })
+        .catch(() => undefined);
+    };
+    const timer = setInterval(refresh, 15_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const handleSelectFilter = (next: FilterKey) => {
+    setFilter(next);
+    if (next === "about_to_graduate") setSort("progress");
+    else if (next === "new") setSort("new");
+    else if (next === "all") setSort("trending");
+  };
+
   const filteredMarkets = useMemo(() => {
     const q = query.trim().toLowerCase();
 
-    const matched = initialMarkets.filter((m) => {
-      if (filter === "about_to_graduate" && (m.graduated || m.graduationProgressBps < 7000)) return false;
+    const matched = markets.filter((m) => {
+      if (filter === "about_to_graduate" && (m.graduated || m.graduationProgressBps <= 0)) return false;
       if (filter === "stocks_dividend" && m.holderBps <= 0) return false;
       if (filter === "graduated" && !m.graduated) return false;
       if (filter === "new" && m.graduated) return false;
       if (filter === "favorites" && !watchlist.has(m.token)) return false;
-      if (!compact && !matchesPairFilter(m, pairFilter)) return false;
+      if (!matchesPairFilter(m, pairFilter)) return false;
       if (q.length > 0) {
         const hay = `${m.symbol} ${m.name} ${m.token} ${m.quoteSymbol} ${m.rewardSymbol}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -191,8 +229,8 @@ export function ExploreBoard({
         }
       }
       if (sort === "trending") {
-        const volA = normalizedVolumeUsd(a, prices);
-        const volB = normalizedVolumeUsd(b, prices);
+        const volA = normalizedVolumeUsd(a, livePrices);
+        const volB = normalizedVolumeUsd(b, livePrices);
         if (volB !== volA) return volB - volA;
         if (b.swapCount !== a.swapCount) return b.swapCount - a.swapCount;
       }
@@ -200,7 +238,7 @@ export function ExploreBoard({
     });
 
     return compact ? sorted.slice(0, 8) : sorted;
-  }, [initialMarkets, prices, query, filter, pairFilter, sort, compact, watchlist]);
+  }, [markets, livePrices, query, filter, pairFilter, sort, compact, watchlist]);
 
   return (
     <div style={{ display: "grid", gap: "22px" }}>
@@ -255,7 +293,7 @@ export function ExploreBoard({
                 <button
                   key={opt.key}
                   type="button"
-                  onClick={() => setFilter(opt.key)}
+                  onClick={() => handleSelectFilter(opt.key)}
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -433,7 +471,7 @@ export function ExploreBoard({
       </div>
 
       {/* Content */}
-      {initialMarkets.length === 0 ? (
+      {markets.length === 0 ? (
         <GenesisEmptyState />
       ) : filteredMarkets.length === 0 ? (
         <div
@@ -477,7 +515,7 @@ export function ExploreBoard({
           }}
         >
           {filteredMarkets.map((market) => (
-            <MarketCard key={market.poolId} market={market} prices={prices} />
+            <MarketCard key={market.poolId} market={market} prices={livePrices} />
           ))}
         </div>
       ) : (
@@ -499,7 +537,7 @@ export function ExploreBoard({
                 const progressPct = Math.min(100, Math.max(0, m.graduationProgressBps / 100));
                 const meta = parseTokenMetadata(m.metadataUri);
                 const isFavorite = watchlist.has(m.token);
-                const quoteUsd = resolveUsdPrice(prices, m.quote, m.quoteSymbol);
+                const quoteUsd = resolveUsdPrice(livePrices, m.quote, m.quoteSymbol);
                 const mcapUsd =
                   quoteUsd !== null && Number.isFinite(m.marketCapQuote) && m.marketCapQuote > 0
                     ? formatUsdCompact(m.marketCapQuote * quoteUsd)
