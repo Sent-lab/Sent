@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { applyEvent, createProjectionState, deriveMarketMetrics } from "../src/projection.ts";
+import { orderLogsForIngestion } from "../src/ingest.ts";
 
 const state = createProjectionState();
 const pid = ("0x" + "ab".repeat(32)) as `0x${string}`;
@@ -39,5 +40,18 @@ assert.equal(deriveMarketMetrics(m).graduationBps, 10_000);
 assert.equal(m.totalBurned, 5_000n * 10n ** 18n);
 assert.equal(m.totalDividends, 2n * 10n ** 18n);
 assert.equal(state.totalSentBurned, 1_000_000n * 10n ** 18n);
+
+// Atomic launch + Dev Buy emits HookSwap before TokenLaunched; factory logs must sort first
+const factoryAddr = "0xDceAAdD0783Fd9f2528b45F74f0F525ada41D8b7";
+const hookAddr = "0x2709627671f0E3E791e1296738b54f7e06046acc";
+const ordered = orderLogsForIngestion(
+  [
+    { address: hookAddr, kind: "HookSwap", logIndex: 5 },
+    { address: factoryAddr, kind: "TokenLaunched", logIndex: 9 },
+  ],
+  factoryAddr,
+);
+assert.equal(ordered[0]?.kind, "TokenLaunched");
+assert.equal(ordered[1]?.kind, "HookSwap");
 
 console.log("sim:projection PASS (Elysium V4 projection verified)");

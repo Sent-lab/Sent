@@ -58,6 +58,29 @@ function priceToWad(price: number): bigint {
   return BigInt(Math.round(price * 1e18));
 }
 
+/**
+ * Orders a log batch so SentFactory logs (`TokenLaunched`) always process before
+ * SentHook / Vault logs within the same batch. In atomic launch + Dev Buy txs,
+ * `SentHook.HookSwap` emits at a lower logIndex than `SentFactory.TokenLaunched`;
+ * processing factory logs first satisfies `swaps_pool_id_fkey` and populates `marketMeta`.
+ */
+export function orderLogsForIngestion<T extends { readonly address: string }>(
+  logs: readonly T[],
+  factoryAddress: string,
+): T[] {
+  const factoryLower = factoryAddress.toLowerCase();
+  const factoryLogs: T[] = [];
+  const otherLogs: T[] = [];
+  for (const log of logs) {
+    if (log.address.toLowerCase() === factoryLower) {
+      factoryLogs.push(log);
+    } else {
+      otherLogs.push(log);
+    }
+  }
+  return [...factoryLogs, ...otherLogs];
+}
+
 export class Indexer {
   private readonly db: Database;
   private readonly config: IndexerConfig;
@@ -186,7 +209,8 @@ export class Indexer {
         timestamp: lastTs,
       });
 
-      for (const log of logs) {
+      const orderedLogs = orderLogsForIngestion(logs, this.config.factory);
+      for (const log of orderedLogs) {
         const poolTouched = await this.processLog(tx, log, lastTs);
         if (poolTouched) touchedPools.add(poolTouched);
       }
