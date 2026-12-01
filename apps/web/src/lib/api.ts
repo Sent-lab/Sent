@@ -100,6 +100,15 @@ export interface SwapView {
   readonly timestamp: number;
 }
 
+export interface FlywheelQuoteView {
+  readonly quote: `0x${string}`;
+  readonly symbol: string;
+  readonly decimals: number;
+  readonly buybackQuote: string;
+  readonly marketingQuote: string;
+  readonly treasuryQuote: string;
+}
+
 export interface FlywheelView {
   readonly splitBps: {
     readonly buybackBurnSent: number;
@@ -111,6 +120,7 @@ export interface FlywheelView {
   readonly totalMarketingQuote: string;
   readonly totalTreasuryQuote: string;
   readonly burnEvents: number;
+  readonly byQuote?: readonly FlywheelQuoteView[];
 }
 
 export interface AppConfig {

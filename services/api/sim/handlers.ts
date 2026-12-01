@@ -59,7 +59,18 @@ const fw = formatFlywheelView({
   totalMarketingQuote: 30n * 10n ** 18n,
   totalTreasuryQuote: 20n * 10n ** 18n,
   burnEvents: 12,
+  byQuote: [
+    {
+      quote: "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65",
+      buybackQuote: 500_000_000n,
+      marketingQuote: 300_000_000n,
+      treasuryQuote: 200_000_000n,
+    },
+  ],
 });
 assert.equal(fw.burnEvents, 12);
+assert.equal(fw.byQuote.length, 1);
+assert.equal(fw.byQuote[0]?.symbol, "USDC");
+assert.equal(fw.byQuote[0]?.decimals, 6);
 
 console.log("sim:api PASS (Elysium 99901 handlers verified)");

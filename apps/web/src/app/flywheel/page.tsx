@@ -6,7 +6,15 @@ import {
   ELYSIUM_MAINNET_CHAIN_ID,
   SENT_DEPLOYMENTS,
 } from "@sent/config";
-import { getConfig, getFlywheel } from "../../lib/api.ts";
+import {
+  formatUsdCompact,
+  getConfig,
+  getFlywheel,
+  getPrices,
+  resolveUsdPrice,
+  type FlywheelQuoteView,
+  type PriceSnapshot,
+} from "../../lib/api.ts";
 import {
   RewardsPreview,
   VerifiedContractGrid,
@@ -31,8 +39,38 @@ function formatToken(raw: string, decimals = 18): string {
   });
 }
 
+function summarizeFlywheelUsd(
+  byQuote: readonly FlywheelQuoteView[] | undefined,
+  prices: PriceSnapshot,
+  field: "buybackQuote" | "marketingQuote" | "treasuryQuote",
+): { readonly usd: number | null; readonly breakdown: string } {
+  if (!byQuote || byQuote.length === 0) return { usd: 0, breakdown: "Multi-quote native accrual" };
+  let totalUsd = 0;
+  let pricedAny = false;
+  const parts: string[] = [];
+  for (const row of byQuote) {
+    const raw = safeBigInt(row[field]);
+    if (raw === 0n) continue;
+    const qty = Number(formatUnits(raw, row.decimals));
+    parts.push(`${qty.toLocaleString("en-US", { maximumFractionDigits: 3 })} ${row.symbol}`);
+    const px = resolveUsdPrice(prices, row.quote, row.symbol);
+    if (px !== null) {
+      totalUsd += qty * px;
+      pricedAny = true;
+    }
+  }
+  return {
+    usd: pricedAny ? totalUsd : null,
+    breakdown: parts.length > 0 ? parts.join(" · ") : "Multi-quote native accrual",
+  };
+}
+
 export default async function FlywheelPage(): Promise<JSX.Element> {
-  const [fw, config] = await Promise.all([getFlywheel(), getConfig()]);
+  const [fw, config, prices] = await Promise.all([getFlywheel(), getConfig(), getPrices()]);
+
+  const buybackAgg = summarizeFlywheelUsd(fw.byQuote, prices, "buybackQuote");
+  const marketingAgg = summarizeFlywheelUsd(fw.byQuote, prices, "marketingQuote");
+  const treasuryAgg = summarizeFlywheelUsd(fw.byQuote, prices, "treasuryQuote");
 
   const fallbackDep =
     SENT_DEPLOYMENTS[config.chainId] ?? SENT_DEPLOYMENTS[ELYSIUM_MAINNET_CHAIN_ID]!;
@@ -142,20 +180,44 @@ export default async function FlywheelPage(): Promise<JSX.Element> {
               highlight
             />
             <FlywheelKpi
-              label={`${buybackPct}% BUYBACK · QUOTE FEES (HYPE EQ.)`}
-              value={`${formatToken(fw.totalBuybackQuote)} HYPE eq.`}
-              note="Auto-swapped & burned · native pool quote"
+              label={`${buybackPct}% BUYBACK · ACCRUED FEES`}
+              value={
+                buybackAgg.usd !== null
+                  ? formatUsdCompact(buybackAgg.usd) ?? "$0"
+                  : buybackAgg.breakdown
+              }
+              note={
+                buybackAgg.usd !== null && fw.byQuote && fw.byQuote.length > 0
+                  ? buybackAgg.breakdown
+                  : "Auto-swapped & burned · multi-quote"
+              }
               tone="up"
             />
             <FlywheelKpi
-              label={`${marketingPct}% MARKETING · QUOTE FEES (HYPE EQ.)`}
-              value={`${formatToken(fw.totalMarketingQuote)} HYPE eq.`}
-              note="Listings & growth · accrues in native quote"
+              label={`${marketingPct}% MARKETING · ACCRUED FEES`}
+              value={
+                marketingAgg.usd !== null
+                  ? formatUsdCompact(marketingAgg.usd) ?? "$0"
+                  : marketingAgg.breakdown
+              }
+              note={
+                marketingAgg.usd !== null && fw.byQuote && fw.byQuote.length > 0
+                  ? marketingAgg.breakdown
+                  : "Listings & growth · multi-quote"
+              }
             />
             <FlywheelKpi
-              label={`${treasuryPct}% TREASURY · QUOTE FEES (HYPE EQ.)`}
-              value={`${formatToken(fw.totalTreasuryQuote)} HYPE eq.`}
-              note="Audits & infra · accrues in native quote"
+              label={`${treasuryPct}% TREASURY · ACCRUED FEES`}
+              value={
+                treasuryAgg.usd !== null
+                  ? formatUsdCompact(treasuryAgg.usd) ?? "$0"
+                  : treasuryAgg.breakdown
+              }
+              note={
+                treasuryAgg.usd !== null && fw.byQuote && fw.byQuote.length > 0
+                  ? treasuryAgg.breakdown
+                  : "Audits & infra · multi-quote"
+              }
             />
           </div>
         </div>

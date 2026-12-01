@@ -27,6 +27,9 @@ assert.throws(
 const dryKeeper = keeperEnv({});
 assert.equal(dryKeeper.privateKey, null);
 assert.equal(dryKeeper.maxSlippageBps, 150);
+assert.equal(dryKeeper.minFlushUsd, 5);
+assert.equal(keeperEnv({ KEEPER_MIN_FLUSH_USD: "12.5" }).minFlushUsd, 12.5);
+assert.throws(() => keeperEnv({ KEEPER_MIN_FLUSH_USD: "-1" }), ConfigError);
 
 // PaaS PORT fallback (Railway) while explicit API_PORT/REALTIME_PORT still wins
 assert.equal(apiEnv({ PORT: "4000" }).port, 4000);

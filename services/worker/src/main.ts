@@ -43,18 +43,25 @@ async function main(): Promise<void> {
 
   // Optional MEV-safe auto-flush & $SENT buyback loop when chain addresses are configured
   let keeperTimer: NodeJS.Timeout | undefined;
-  if (process.env.RPC_URL && process.env.HOOK_ADDRESS && process.env.PROTOCOL_FEE_VAULT_ADDRESS) {
+  if (
+    process.env.RPC_URL &&
+    process.env.FACTORY_ADDRESS &&
+    process.env.HOOK_ADDRESS &&
+    process.env.PROTOCOL_FEE_VAULT_ADDRESS
+  ) {
     const chain = chainEnv();
     keeperTimer = setInterval(() => {
       void runKeeperTick(db, {
         rpcUrl: chain.rpcUrl,
         chainId: chain.chainId,
+        factory: chain.factory,
         hook: chain.hook,
         protocolFeeVault: chain.protocolFeeVault,
         router: chain.router,
         privateKey: keeper.privateKey,
         maxSlippageBps: keeper.maxSlippageBps,
         minFlushQuoteWei: keeper.minFlushQuoteWei,
+        minFlushUsd: keeper.minFlushUsd,
       }).catch((err: unknown) => {
         log.error("keeper_tick_failed", { error: err instanceof Error ? err.message : String(err) });
       });

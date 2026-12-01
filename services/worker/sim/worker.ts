@@ -29,6 +29,12 @@ import {
   analyticsJobId,
   JOB_KINDS,
 } from "../src/schedule.ts";
+import {
+  computeEffectiveFlushAmount,
+  computeFlushThresholdWei,
+  computeMinOut,
+  computeVaultFlushSplits,
+} from "../src/keeper.ts";
 
 let failures = 0;
 
@@ -288,6 +294,52 @@ section("Logs are structured");
   check("every line is valid JSON", typeof parsed === "object");
   check("every line names the service", parsed.service === "worker");
   check("the event is a field, not prose", parsed.event === "job.retry");
+}
+
+section("Keeper USD thresholds, chunk caps, and slippage math");
+
+{
+  // 6-decimal USDC ($1) at $5 min flush = 5_000_000 raw units (not 1e16 = $10B!)
+  check(
+    "USDC 6-dec threshold is 5 USDC for $5 minFlushUsd",
+    computeFlushThresholdWei(6, 1, 5, 10n ** 16n) === 5_000_000n,
+  );
+  // 8-decimal EQTSLA ($250) at $5 min flush = 0.02 EQTSLA = 2_000_000 raw units
+  check(
+    "EQTSLA 8-dec threshold is 0.02 shares for $5 minFlushUsd",
+    computeFlushThresholdWei(8, 250, 5, 10n ** 16n) === 2_000_000n,
+  );
+  // 18-decimal HYPE ($25) at $5 min flush = 0.2 HYPE
+  check(
+    "HYPE 18-dec threshold is 0.2 HYPE for $5 minFlushUsd",
+    computeFlushThresholdWei(18, 25, 5, 10n ** 16n) === 2n * 10n ** 17n,
+  );
+  // Unpriced 6-dec fallback scales 0.01 (1e16) down to 10_000 raw units (0.01 USDC)
+  check(
+    "unpriced 6-dec fallback scales to 0.01 units",
+    computeFlushThresholdWei(6, null, 5, 10n ** 16n) === 10_000n,
+  );
+
+  // Chunk cap prevents SlippageExceeded when pendingHook + pendingBuffer > maxSwapChunk
+  const fiftyHype = 50n * 10n ** 18n;
+  check(
+    "swap flush caps pendingHook + pendingBuffer to maxSwapChunk",
+    computeEffectiveFlushAmount(40n * 10n ** 18n, 25n * 10n ** 18n, fiftyHype, true) === fiftyHype,
+  );
+  check(
+    "non-swap flush pulls full pendingHook + pendingBuffer without cap",
+    computeEffectiveFlushAmount(40n * 10n ** 18n, 25n * 10n ** 18n, fiftyHype, false) === 65n * 10n ** 18n,
+  );
+
+  // Vault split math mirrors SentVault.flush() dust allocation
+  const split = computeVaultFlushSplits(10_001n, 2000, 3000, 5000);
+  check("holder receives rounding dust when holderBps > 0", split.buybackQuote === 3000n && split.holderQuote === 5001n);
+  const noHolder = computeVaultFlushSplits(10_001n, 5000, 5000, 0);
+  check("buyback receives rounding dust when holderBps == 0", noHolder.buybackQuote === 5001n && noHolder.holderQuote === 0n);
+
+  // Slippage guard never returns 0 when quoted > 0
+  check("150 bps slippage on 10_000 yields 9_850", computeMinOut(10_000n, 150) === 9_850n);
+  check("dust quote clamps minOut to 1", computeMinOut(1n, 150) === 1n);
 }
 
 console.log(failures === 0 ? "\nworker: all checks passed" : `\nworker: ${failures} FAILED`);

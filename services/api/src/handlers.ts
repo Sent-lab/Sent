@@ -252,5 +252,16 @@ export function formatFlywheelView(summary: FlywheelSummary) {
     totalMarketingQuote: summary.totalMarketingQuote.toString(),
     totalTreasuryQuote: summary.totalTreasuryQuote.toString(),
     burnEvents: summary.burnEvents,
+    byQuote: (summary.byQuote ?? []).map((q) => {
+      const meta = findCuratedAsset(q.quote);
+      return {
+        quote: q.quote,
+        symbol: meta?.symbol ?? "QUOTE",
+        decimals: meta?.decimals ?? 18,
+        buybackQuote: q.buybackQuote.toString(),
+        marketingQuote: q.marketingQuote.toString(),
+        treasuryQuote: q.treasuryQuote.toString(),
+      };
+    }),
   };
 }

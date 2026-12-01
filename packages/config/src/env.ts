@@ -179,6 +179,7 @@ export interface KeeperEnv {
   readonly privateKey: `0x${string}` | null;
   readonly maxSlippageBps: number;
   readonly minFlushQuoteWei: bigint;
+  readonly minFlushUsd: number;
 }
 
 export function keeperEnv(env: Env = process.env): KeeperEnv {
@@ -194,11 +195,17 @@ export function keeperEnv(env: Env = process.env): KeeperEnv {
   if (maxSlippageBps < 1 || maxSlippageBps > 2000) {
     throw new ConfigError(`KEEPER_MAX_SLIPPAGE_BPS must be 1..2000, got ${maxSlippageBps}`);
   }
+  const rawUsd = env.KEEPER_MIN_FLUSH_USD;
+  const minFlushUsd = rawUsd === undefined || rawUsd === "" ? 5 : Number(rawUsd);
+  if (!Number.isFinite(minFlushUsd) || minFlushUsd < 0) {
+    throw new ConfigError(`KEEPER_MIN_FLUSH_USD must be a non-negative number, got ${rawUsd}`);
+  }
   return {
     pollIntervalMs: integer(env, "KEEPER_POLL_INTERVAL_MS", 10_000),
     privateKey,
     maxSlippageBps,
-    minFlushQuoteWei: BigInt(optional(env, "KEEPER_MIN_FLUSH_QUOTE_WEI", "10000000000000000")), // 0.01 HYPE
+    minFlushQuoteWei: BigInt(optional(env, "KEEPER_MIN_FLUSH_QUOTE_WEI", "10000000000000000")), // 0.01 fallback (18-dec)
+    minFlushUsd,
   };
 }
 

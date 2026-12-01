@@ -69,12 +69,20 @@ export interface VaultEventRow {
   readonly timestamp: number;
 }
 
+export interface FlywheelQuoteTotals {
+  readonly quote: `0x${string}`;
+  readonly buybackQuote: bigint;
+  readonly marketingQuote: bigint;
+  readonly treasuryQuote: bigint;
+}
+
 export interface FlywheelSummary {
   readonly totalSentBurned: bigint;
   readonly totalBuybackQuote: bigint;
   readonly totalMarketingQuote: bigint;
   readonly totalTreasuryQuote: bigint;
   readonly burnEvents: number;
+  readonly byQuote?: readonly FlywheelQuoteTotals[];
 }
 
 // ---------------------------------------------------------------------------
@@ -431,17 +439,43 @@ export async function listVaultEvents(db: Db, poolId: string, limit = 60): Promi
 }
 
 export async function getFlywheelSummary(db: Db): Promise<FlywheelSummary> {
-  const row = await db.queryOne<Record<string, unknown>>(
-    `SELECT
-       COALESCE(SUM(CASE WHEN kind = 'SENT_BURNED' THEN amount_b ELSE 0 END), 0)::TEXT AS total_sent_burned,
-       COALESCE(SUM(CASE WHEN kind = 'ALLOCATED' THEN amount_a ELSE 0 END), 0)::TEXT AS total_buyback_quote,
-       COALESCE(SUM(CASE WHEN kind = 'ALLOCATED' THEN amount_b ELSE 0 END), 0)::TEXT AS total_marketing_quote,
-       COALESCE(SUM(CASE WHEN kind = 'ALLOCATED' THEN amount_c ELSE 0 END), 0)::TEXT AS total_treasury_quote,
-       COUNT(*) FILTER (WHERE kind = 'SENT_BURNED')::TEXT AS burn_events
-     FROM protocol_flywheel_events`,
-  );
+  const [row, byQuoteRows] = await Promise.all([
+    db.queryOne<Record<string, unknown>>(
+      `SELECT
+         COALESCE(SUM(CASE WHEN kind = 'SENT_BURNED' THEN amount_b ELSE 0 END), 0)::TEXT AS total_sent_burned,
+         COALESCE(SUM(CASE WHEN kind = 'ALLOCATED' THEN amount_a ELSE 0 END), 0)::TEXT AS total_buyback_quote,
+         COALESCE(SUM(CASE WHEN kind = 'ALLOCATED' THEN amount_b ELSE 0 END), 0)::TEXT AS total_marketing_quote,
+         COALESCE(SUM(CASE WHEN kind = 'ALLOCATED' THEN amount_c ELSE 0 END), 0)::TEXT AS total_treasury_quote,
+         COUNT(*) FILTER (WHERE kind = 'SENT_BURNED')::TEXT AS burn_events
+       FROM protocol_flywheel_events`,
+    ),
+    db.query<Record<string, unknown>>(
+      `SELECT
+         quote,
+         COALESCE(SUM(amount_a), 0)::TEXT AS buyback_quote,
+         COALESCE(SUM(amount_b), 0)::TEXT AS marketing_quote,
+         COALESCE(SUM(amount_c), 0)::TEXT AS treasury_quote
+       FROM protocol_flywheel_events
+       WHERE kind = 'ALLOCATED'
+       GROUP BY quote
+       ORDER BY quote ASC`,
+    ),
+  ]);
+  const byQuote: FlywheelQuoteTotals[] = byQuoteRows.map((r) => ({
+    quote: addr(r.quote, "quote"),
+    buybackQuote: big(r.buyback_quote, "buyback_quote"),
+    marketingQuote: big(r.marketing_quote, "marketing_quote"),
+    treasuryQuote: big(r.treasury_quote, "treasury_quote"),
+  }));
   if (row === null) {
-    return { totalSentBurned: 0n, totalBuybackQuote: 0n, totalMarketingQuote: 0n, totalTreasuryQuote: 0n, burnEvents: 0 };
+    return {
+      totalSentBurned: 0n,
+      totalBuybackQuote: 0n,
+      totalMarketingQuote: 0n,
+      totalTreasuryQuote: 0n,
+      burnEvents: 0,
+      byQuote,
+    };
   }
   return {
     totalSentBurned: big(row.total_sent_burned, "total_sent_burned"),
@@ -449,5 +483,6 @@ export async function getFlywheelSummary(db: Db): Promise<FlywheelSummary> {
     totalMarketingQuote: big(row.total_marketing_quote, "total_marketing_quote"),
     totalTreasuryQuote: big(row.total_treasury_quote, "total_treasury_quote"),
     burnEvents: Number(row.burn_events),
+    byQuote,
   };
 }
