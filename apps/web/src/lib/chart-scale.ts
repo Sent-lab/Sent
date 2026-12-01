@@ -294,3 +294,83 @@ export function buildScale(candles: readonly Candle[]): Scale | null {
     },
   };
 }
+
+export interface LiveTradeTick {
+  readonly timestamp: number;
+  readonly priceWad: string;
+  readonly quoteAmount: string;
+}
+
+/**
+ * Merges live WebSocket trades into an ascending OHLCV candle array using exact BigInt arithmetic.
+ * Updates the active bucket in-place or opens a contiguous new bucket at the prior close.
+ */
+export function mergeLiveTradesIntoCandles(
+  candles: readonly Candle[],
+  trades: readonly LiveTradeTick[],
+  intervalSeconds: number,
+): Candle[] {
+  if (intervalSeconds <= 0 || trades.length === 0) return [...candles];
+  const sortedTrades = [...trades].sort((a, b) => a.timestamp - b.timestamp);
+  const next: Candle[] = [...candles];
+
+  for (const tr of sortedTrades) {
+    if (!Number.isFinite(tr.timestamp) || tr.timestamp <= 0) continue;
+    let px: bigint;
+    let vol: bigint;
+    try {
+      px = BigInt(tr.priceWad);
+      vol = BigInt(tr.quoteAmount || "0");
+    } catch {
+      continue;
+    }
+    if (px <= 0n) continue;
+    if (vol < 0n) vol = 0n;
+
+    const bucket = Math.floor(tr.timestamp / intervalSeconds) * intervalSeconds;
+    const lastIdx = next.length - 1;
+    const last = lastIdx >= 0 ? next[lastIdx] : undefined;
+
+    if (last === undefined) {
+      next.push({
+        t: bucket,
+        o: px.toString(),
+        h: px.toString(),
+        l: px.toString(),
+        c: px.toString(),
+        v: vol.toString(),
+        n: 1,
+      });
+      continue;
+    }
+
+    if (bucket < last.t) continue;
+
+    if (bucket === last.t) {
+      const h = BigInt(last.h);
+      const l = BigInt(last.l);
+      const v = BigInt(last.v);
+      next[lastIdx] = {
+        ...last,
+        h: (px > h ? px : h).toString(),
+        l: (px < l ? px : l).toString(),
+        c: px.toString(),
+        v: (v + vol).toString(),
+        n: last.n + 1,
+      };
+    } else {
+      const open = BigInt(last.c);
+      next.push({
+        t: bucket,
+        o: open.toString(),
+        h: (px > open ? px : open).toString(),
+        l: (px < open ? px : open).toString(),
+        c: px.toString(),
+        v: vol.toString(),
+        n: 1,
+      });
+    }
+  }
+
+  return next;
+}

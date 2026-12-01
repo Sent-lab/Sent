@@ -1019,3 +1019,61 @@ html:not([data-motion="on"]) .m-ambient {
   background: rgba(198, 246, 0, 0.08);
   box-shadow: 0 0 24px rgba(198, 246, 0, 0.12);
 }
+
+/* Mobile-first Terminal Pane Switcher (< 980px): zero 2000px scroll to reach Swap */
+.terminal-mobile-tabs {
+  display: none;
+}
+
+@media (max-width: 980px) {
+  .terminal-mobile-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding: 5px;
+    border-radius: 12px;
+    background: rgba(11, 14, 18, 0.9);
+    border: 1px solid var(--border);
+    position: sticky;
+    top: 66px;
+    z-index: 20;
+    backdrop-filter: blur(12px);
+  }
+
+  .terminal-mobile-tab,
+  .terminal-mobile-tab-active {
+    padding: 9px 8px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-align: center;
+    transition: all var(--dur-fast) var(--ease-out);
+  }
+
+  .terminal-mobile-tab {
+    color: var(--text-dim);
+  }
+
+  .terminal-mobile-tab-active {
+    background: var(--volt);
+    color: #050607;
+  }
+
+  .grid-terminal[data-mobile-pane="trade"] .terminal-col-left {
+    display: none !important;
+  }
+  .grid-terminal[data-mobile-pane="trade"] .terminal-pane-trade {
+    position: static !important;
+  }
+
+  .grid-terminal[data-mobile-pane="chart"] .terminal-pane-activity,
+  .grid-terminal[data-mobile-pane="chart"] .terminal-pane-trade {
+    display: none !important;
+  }
+
+  .grid-terminal[data-mobile-pane="activity"] .terminal-pane-chart,
+  .grid-terminal[data-mobile-pane="activity"] .terminal-pane-trade {
+    display: none !important;
+  }
+}

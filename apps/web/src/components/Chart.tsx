@@ -1,64 +1,31 @@
 "use client";
 
 /**
- * SENT — price chart (§57).
+ * SENT v2 — Institutional TradingView Lightweight Charts candlestick terminal.
  *
- * §57 rules out a generic embedded widget: this must feel like a professional
- * trading terminal. It is hand-drawn SVG rather than a charting library, for
- * three reasons that matter more than the convenience one gives up.
- *
- *   1. Prices are BigInt in raw quote units. Every charting library takes
- *      `number`, so handing one a uint256 price means dividing by 10^decimals in
- *      floating point first — the exact conversion §424 forbids everywhere else
- *      in this codebase. Scaling to pixels is the ONLY place a float is
- *      acceptable, because a pixel is a float, and that conversion happens here
- *      once, after all comparison and range maths is done in integers.
- *
- *   2. §57 wants a graduation marker and a venue indicator. Both are domain
- *      concepts no library knows about, and bolting them on as annotations is
- *      more code than the axis.
- *
- *   3. Bundle. A candlestick library is 40-150 kB for a component that draws
- *      rectangles and lines.
- *
- * WHAT IS DELIBERATELY ABSENT
- * ---------------------------
- * No drawing tools and no indicators. §57 calls mature chart controls
- * mandatory; timeframes, the crosshair, the tooltip, volume, wheel-to-zoom and
- * drag-to-pan are here, and the rest is marked NEXT on the roadmap rather than
- * stubbed.
- *
- * This paragraph used to say "no zoom, no pan" and argue that a half-built zoom
- * fighting the crosshair was worse than one clean window. That was true when it
- * was written; zoom and pan were built afterwards, with `zoomWindow` and
- * `panWindow` under test in `sim/chart.ts`, and the note was left describing a
- * version of this file that no longer exists.
+ * Uses `lightweight-charts` v5 (canvas rendering + ResizeObserver) for razor-sharp
+ * desktop & mobile typography, UTC time axis, crosshair OHLCV HUD, volume histogram,
+ * Price / MC mode, and live $USD / Quote currency toggle.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import { formatUnits } from "viem";
-
-import { formatQuoteFixed } from "../lib/format.ts";
 import {
-  buildScale,
-  TIMEFRAMES,
-  clampWindow,
-  zoomWindow,
-  panWindow,
-  isAtLiveEdge,
-  inMode,
-  type PriceMode,
-  type Viewport,
-  type Candle,
-  VIEW_W,
-  VIEW_H,
-  PAD_L,
-  PAD_R,
-  PAD_T,
-  PAD_B,
-} from "../lib/chart-scale.ts";
-
+  CandlestickSeries,
+  ColorType,
+  CrosshairMode,
+  HistogramSeries,
+  LineStyle,
+  createChart,
+  type CandlestickData,
+  type HistogramData,
+  type IChartApi,
+  type ISeriesApi,
+  type Time,
+  type UTCTimestamp,
+} from "lightweight-charts";
+import { TIMEFRAMES, inMode, type Candle, type PriceMode } from "../lib/chart-scale.ts";
 import styles from "./Chart.module.css";
 
 export type { Candle };
@@ -68,150 +35,289 @@ export interface ChartProps {
   readonly candles: readonly Candle[];
   readonly quoteDecimals: number;
   readonly quoteSymbol: string;
+  readonly quoteUsd?: number | null;
   readonly intervalSeconds: number;
   readonly onIntervalChange: (seconds: number) => void;
-  /**
-   * Bucket the market graduated in, for the §57 marker.
-   *
-   * Optional, and omitted rather than guessed. Callers that do not know the
-   * exact bucket must leave it out — a marker at an approximate position states
-   * something precise about a moment it did not happen in.
-   */
   readonly graduatedAtBucket?: number;
-  /** Which venue the prices came from (§57). */
   readonly venue: "Curve" | "Pool";
   readonly loading?: boolean;
+}
+
+type CurrencyUnit = "USD" | "QUOTE";
+
+function wadToFloat(raw: string): number {
+  try {
+    const n = Number(formatUnits(BigInt(raw), 18));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function formatChartNumber(value: number, prefix = ""): string {
+  if (!Number.isFinite(value) || value === 0) return `${prefix}0`;
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000_000) return `${prefix}${(value / 1_000_000_000).toFixed(2)}B`;
+  if (abs >= 1_000_000) return `${prefix}${(value / 1_000_000).toFixed(2)}M`;
+  if (abs >= 10_000) return `${prefix}${(value / 1_000).toFixed(2)}K`;
+  if (abs >= 100) return `${prefix}${value.toFixed(2)}`;
+  if (abs >= 1) return `${prefix}${value.toFixed(4)}`;
+  if (abs >= 0.001) return `${prefix}${value.toFixed(6)}`;
+  if (abs >= 0.000001) return `${prefix}${value.toFixed(8).replace(/0+$/, "")}`;
+  return `${prefix}${value.toExponential(2)}`;
+}
+
+function formatVolumeCompact(raw: string, decimals: number): string {
+  try {
+    const num = Number(formatUnits(BigInt(raw), decimals));
+    if (!Number.isFinite(num) || num <= 0) return "0";
+    if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+    if (num >= 1_000) return `${(num / 1_000).toFixed(2)}K`;
+    if (num >= 1) return num.toFixed(2);
+    if (num >= 0.0001) return num.toFixed(4);
+    return "<0.0001";
+  } catch {
+    return "0";
+  }
+}
+
+function formatUtcBucket(bucketSec: number, intervalSeconds: number): string {
+  const date = new Date(bucketSec * 1000);
+  if (intervalSeconds >= 86_400) {
+    return date.toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+  }
+  return `${date.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  })} ${date.toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "UTC",
+  })} UTC`;
 }
 
 export function Chart({
   candles,
   quoteDecimals,
   quoteSymbol,
+  quoteUsd = null,
   intervalSeconds,
   onIntervalChange,
-  graduatedAtBucket,
   venue,
   loading = false,
 }: ChartProps): JSX.Element {
-  const svgRef = useRef<SVGSVGElement>(null);
-  const [hover, setHover] = useState<number | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+
   const [mode, setMode] = useState<PriceMode>("PRICE");
+  const [unit, setUnit] = useState<CurrencyUnit>(quoteUsd !== null && quoteUsd > 0 ? "USD" : "QUOTE");
   const [showVolume, setShowVolume] = useState(true);
-  const [viewport, setViewport] = useState<Viewport>({ offset: 0, count: 0 });
-  const dragFrom = useRef<{ x: number; offset: number } | null>(null);
+  const [hoveredTime, setHoveredTime] = useState<number | null>(null);
 
+  const effectiveUnit: CurrencyUnit = unit === "USD" && quoteUsd !== null && quoteUsd > 0 ? "USD" : "QUOTE";
+  const multiplier = effectiveUnit === "USD" && quoteUsd !== null ? quoteUsd : 1;
+  const valuePrefix = effectiveUnit === "USD" ? "$" : "";
+
+  const candleByTime = useMemo(() => {
+    const map = new Map<number, Candle>();
+    for (const c of candles) map.set(c.t, c);
+    return map;
+  }, [candles]);
+
+  const seriesData = useMemo(() => {
+    const ohlc: CandlestickData<Time>[] = [];
+    const vol: HistogramData<Time>[] = [];
+    const seen = new Set<number>();
+
+    const ordered = [...candles].sort((a, b) => a.t - b.t);
+    for (const c of ordered) {
+      if (seen.has(c.t)) continue;
+      seen.add(c.t);
+
+      const o = wadToFloat(inMode(BigInt(c.o), mode).toString()) * multiplier;
+      const h = wadToFloat(inMode(BigInt(c.h), mode).toString()) * multiplier;
+      const l = wadToFloat(inMode(BigInt(c.l), mode).toString()) * multiplier;
+      const close = wadToFloat(inMode(BigInt(c.c), mode).toString()) * multiplier;
+      if (o <= 0 || h <= 0 || l <= 0 || close <= 0) continue;
+
+      const t = c.t as UTCTimestamp;
+      ohlc.push({ time: t, open: o, high: h, low: l, close });
+
+      const vNum = Number(formatUnits(BigInt(c.v), quoteDecimals));
+      vol.push({
+        time: t,
+        value: Number.isFinite(vNum) ? vNum : 0,
+        color: close >= o ? "rgba(52, 211, 153, 0.30)" : "rgba(251, 113, 133, 0.30)",
+      });
+    }
+    return { ohlc, vol };
+  }, [candles, mode, multiplier, quoteDecimals]);
+
+  // Mount Lightweight Charts instance once and resize via ResizeObserver
   useEffect(() => {
-    setViewport({ offset: 0, count: 0 });
-    setHover(null);
-  }, [intervalSeconds]);
+    const el = containerRef.current;
+    if (!el) return;
 
-  /*
-   * The visible slice.
-   *
-   * A zero count means "not yet chosen", which is the state on first render and
-   * after a timeframe change — both should show the whole series anchored at the
-   * newest bar rather than a stale window from the previous view.
-   */
-  const view = useMemo(() => {
-    if (viewport.count === 0) return { offset: 0, count: candles.length };
-    return clampWindow(viewport, candles.length);
-  }, [viewport, candles.length]);
+    const chart = createChart(el, {
+      width: el.clientWidth || 640,
+      height: 360,
+      layout: {
+        background: { type: ColorType.Solid, color: "transparent" },
+        textColor: "#8b96a6",
+        fontFamily: "var(--font-mono), ui-monospace, monospace",
+        fontSize: 11,
+        attributionLogo: false,
+      },
+      grid: {
+        vertLines: { color: "rgba(255, 255, 255, 0.045)", style: LineStyle.Solid },
+        horzLines: { color: "rgba(255, 255, 255, 0.055)", style: LineStyle.Solid },
+      },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: {
+          color: "rgba(198, 246, 0, 0.45)",
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: "#141920",
+        },
+        horzLine: {
+          color: "rgba(198, 246, 0, 0.45)",
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: "#141920",
+        },
+      },
+      rightPriceScale: {
+        borderColor: "rgba(255, 255, 255, 0.08)",
+        scaleMargins: { top: 0.14, bottom: 0.22 },
+      },
+      timeScale: {
+        borderColor: "rgba(255, 255, 255, 0.08)",
+        timeVisible: true,
+        secondsVisible: false,
+        rightOffset: 6,
+        barSpacing: 12,
+        minBarSpacing: 4,
+      },
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+      handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+    });
 
-  const visible: readonly Candle[] = useMemo(
-    () => candles.slice(view.offset, view.offset + view.count),
-    [candles, view],
-  );
+    const candleSeries = chart.addSeries(CandlestickSeries, {
+      upColor: "#34d399",
+      downColor: "#fb7185",
+      borderUpColor: "#34d399",
+      borderDownColor: "#fb7185",
+      wickUpColor: "#34d399",
+      wickDownColor: "#fb7185",
+      priceFormat: {
+        type: "custom",
+        minMove: 1e-12,
+        formatter: (price: number) => formatChartNumber(price),
+      },
+    });
 
-  /*
-   * Converted BEFORE the scale is built, so the axis, the bars and the labels
-   * all describe the same quantity. Converting only the labels would draw price
-   * candles under a market-cap axis, which is a chart that lies quietly.
-   */
-  const shown: readonly Candle[] = useMemo(
-    () =>
-      mode === "PRICE"
-        ? visible
-        : visible.map((c) => ({
-            ...c,
-            o: inMode(BigInt(c.o), mode).toString(),
-            h: inMode(BigInt(c.h), mode).toString(),
-            l: inMode(BigInt(c.l), mode).toString(),
-            c: inMode(BigInt(c.c), mode).toString(),
-          })),
-    [visible, mode],
-  );
+    const volumeSeries = chart.addSeries(HistogramSeries, {
+      priceFormat: { type: "volume" },
+      priceScaleId: "volume",
+    });
+    chart.priceScale("volume").applyOptions({
+      scaleMargins: { top: 0.78, bottom: 0 },
+    });
 
-  const scale = useMemo(() => buildScale(shown), [shown]);
-
-  /**
-   * Map a pointer position to a bar index.
-   *
-   * Derived from the SVG's own bounding box rather than from a stored width, so
-   * it stays correct through a resize without a ResizeObserver (§57: responsive
-   * resizing).
-   */
-  const onMove = useCallback(
-    (event: React.PointerEvent<SVGSVGElement>) => {
-      const svg = svgRef.current;
-      if (svg === null || scale === null) return;
-
-      const box = svg.getBoundingClientRect();
-
-      // Dragging pans. Measured in BARS rather than pixels, so the series moves
-      // with the pointer at any zoom level instead of accelerating as bars widen.
-      const drag = dragFrom.current;
-      if (drag !== null) {
-        const barsPerPixel = view.count / box.width;
-        const moved = (drag.x - event.clientX) * barsPerPixel;
-        setViewport(panWindow({ offset: drag.offset, count: view.count }, candles.length, moved));
-        return;
+    chart.subscribeCrosshairMove((param) => {
+      if (typeof param.time === "number") {
+        setHoveredTime(param.time);
+      } else {
+        setHoveredTime(null);
       }
+    });
 
-      const x = ((event.clientX - box.left) / box.width) * VIEW_W;
-      const plotW = VIEW_W - PAD_L - PAD_R;
-      const slot = Math.min(plotW / Math.max(1, shown.length), 24);
-      const left = PAD_L + (plotW - slot * shown.length);
-      const index = Math.floor((x - left) / slot);
+    chartRef.current = chart;
+    candleSeriesRef.current = candleSeries;
+    volumeSeriesRef.current = volumeSeries;
 
-      setHover(index >= 0 && index < shown.length ? index : null);
-    },
-    [shown.length, scale, view.count, view.offset, candles.length],
-  );
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const w = Math.floor(entry.contentRect.width);
+      if (w > 0) chart.applyOptions({ width: w });
+    });
+    ro.observe(el);
 
-  // Native non-passive wheel listener so zoom prevents page scroll cleanly without console errors.
-  const wheelStateRef = useRef({ view, hover, len: candles.length });
-  wheelStateRef.current = { view, hover, len: candles.length };
-
-  useEffect(() => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const handleWheel = (event: WheelEvent): void => {
-      const st = wheelStateRef.current;
-      if (st.len === 0) return;
-      event.preventDefault();
-      const focus = st.view.offset + (st.hover ?? Math.floor(st.view.count / 2));
-      const factor = event.deltaY > 0 ? 1.25 : 0.8;
-      setViewport(zoomWindow(st.view, st.len, factor, focus));
+    return () => {
+      ro.disconnect();
+      chart.remove();
+      chartRef.current = null;
+      candleSeriesRef.current = null;
+      volumeSeriesRef.current = null;
     };
-    svg.addEventListener("wheel", handleWheel, { passive: false });
-    return () => svg.removeEventListener("wheel", handleWheel);
-  }, [scale !== null]);
-
-  const onPointerDown = useCallback(
-    (event: React.PointerEvent<SVGSVGElement>) => {
-      dragFrom.current = { x: event.clientX, offset: view.offset };
-      event.currentTarget.setPointerCapture(event.pointerId);
-    },
-    [view.offset],
-  );
-
-  const onPointerUp = useCallback((event: React.PointerEvent<SVGSVGElement>) => {
-    dragFrom.current = null;
-    event.currentTarget.releasePointerCapture(event.pointerId);
   }, []);
 
-  const active = hover !== null ? shown[hover] : undefined;
-  const last = shown[shown.length - 1];
+  // Update axis formatter when USD/QUOTE or Price/MC changes
+  useEffect(() => {
+    const candleSeries = candleSeriesRef.current;
+    const chart = chartRef.current;
+    if (!candleSeries || !chart) return;
+    candleSeries.applyOptions({
+      priceFormat: {
+        type: "custom",
+        minMove: 1e-12,
+        formatter: (price: number) => formatChartNumber(price, valuePrefix),
+      },
+    });
+    chart.applyOptions({
+      localization: {
+        priceFormatter: (price: number) => formatChartNumber(price, valuePrefix),
+      },
+    });
+  }, [valuePrefix]);
+
+  // Push OHLCV series data cleanly
+  useEffect(() => {
+    const candleSeries = candleSeriesRef.current;
+    const volumeSeries = volumeSeriesRef.current;
+    const chart = chartRef.current;
+    if (!candleSeries || !volumeSeries || !chart) return;
+
+    candleSeries.setData(seriesData.ohlc);
+    volumeSeries.setData(showVolume ? seriesData.vol : []);
+    if (seriesData.ohlc.length > 0) {
+      chart.timeScale().fitContent();
+    }
+  }, [seriesData, showVolume, intervalSeconds]);
+
+  const activeCandle =
+    hoveredTime !== null
+      ? candleByTime.get(hoveredTime)
+      : candles[candles.length - 1];
+
+  const activeDisplay = useMemo(() => {
+    if (!activeCandle) return null;
+    const o = wadToFloat(inMode(BigInt(activeCandle.o), mode).toString()) * multiplier;
+    const h = wadToFloat(inMode(BigInt(activeCandle.h), mode).toString()) * multiplier;
+    const l = wadToFloat(inMode(BigInt(activeCandle.l), mode).toString()) * multiplier;
+    const c = wadToFloat(inMode(BigInt(activeCandle.c), mode).toString()) * multiplier;
+    const rising = c >= o;
+    return {
+      time: formatUtcBucket(activeCandle.t, intervalSeconds),
+      o: formatChartNumber(o, valuePrefix),
+      h: formatChartNumber(h, valuePrefix),
+      l: formatChartNumber(l, valuePrefix),
+      c: formatChartNumber(c, valuePrefix),
+      v: `${formatVolumeCompact(activeCandle.v, quoteDecimals)} ${quoteSymbol}`,
+      n: activeCandle.n,
+      rising,
+    };
+  }, [activeCandle, mode, multiplier, valuePrefix, intervalSeconds, quoteDecimals, quoteSymbol]);
 
   return (
     <div className={styles.root}>
@@ -231,295 +337,103 @@ export function Chart({
         </div>
 
         <div className={styles.tools}>
-          {/*
-            §57 lists a Price / MC toggle under progressive disclosure. Market
-            cap is derived from the curve's own definition of p0 rather than a
-            second idea of what a market is worth.
-          */}
           <button
             type="button"
             className={styles.tool}
             aria-pressed={mode === "MCAP"}
             onClick={() => setMode((current) => (current === "PRICE" ? "MCAP" : "PRICE"))}
-            title="Switch between price and market capitalisation"
+            title="Switch between Price and Market Cap"
           >
             {mode === "PRICE" ? "Price" : "MC"}
           </button>
+
+          {quoteUsd !== null && quoteUsd > 0 && (
+            <button
+              type="button"
+              className={styles.tool}
+              aria-pressed={effectiveUnit === "USD"}
+              onClick={() => setUnit((u) => (u === "USD" ? "QUOTE" : "USD"))}
+              title="Toggle USD vs native quote denomination"
+            >
+              {effectiveUnit === "USD" ? "USD" : quoteSymbol}
+            </button>
+          )}
 
           <button
             type="button"
             className={styles.tool}
             aria-pressed={showVolume}
             onClick={() => setShowVolume((current) => !current)}
-            title="Show or hide volume"
+            title="Show or hide volume bars"
           >
             Vol
           </button>
 
-          {/*
-            Only offered when it would do something. A control that is always
-            present and usually inert teaches people to ignore it.
-          */}
-          {!isAtLiveEdge(view, candles.length) && (
-            <button
-              type="button"
-              className={styles.toolActive}
-              onClick={() => setViewport({ offset: 0, count: 0 })}
-              title="Return to the newest bar"
-            >
-              Latest
-            </button>
-          )}
+          <button
+            type="button"
+            className={styles.tool}
+            onClick={() => chartRef.current?.timeScale().fitContent()}
+            title="Fit visible bars"
+          >
+            Fit
+          </button>
 
-          {/*
-            §57's current venue indicator. Which venue a price came from is not a
-            detail: before graduation it is the curve, after it is the pool, and a
-            chart that does not say so implies one continuous book.
-          */}
           <span className={styles.venue}>{venue}</span>
         </div>
       </header>
 
       <div className={styles.plot}>
-        {scale === null ? (
+        <div
+          ref={containerRef}
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            opacity: seriesData.ohlc.length === 0 ? 0 : 1,
+          }}
+          aria-label={`${mode === "PRICE" ? "Price" : "Market cap"} candlestick chart (${effectiveUnit === "USD" ? "USD" : quoteSymbol})`}
+        />
+
+        {seriesData.ohlc.length === 0 && (
           <p className={styles.empty}>
             {loading
-              ? "Loading candles."
-              : "No trades in this window yet. The first one draws the first bar."}
+              ? "Loading candles…"
+              : "No trades in this window yet. The first swap prints the first bar."}
           </p>
-        ) : (
-          <svg
-            ref={svgRef}
-            className={styles.svg}
-            viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-            preserveAspectRatio="xMidYMid meet"
-            role="img"
-            aria-label={`${mode === "PRICE" ? "Price" : "Market cap"} chart, ${shown.length} of ${candles.length} bars`}
-            onPointerMove={onMove}
-            onPointerLeave={() => {
-              setHover(null);
-              dragFrom.current = null;
-            }}
-            onPointerDown={onPointerDown}
-            onPointerUp={onPointerUp}
-          >
-            {/* Horizontal guides at the axis ticks, so the eye can carry a level
-                across without a crosshair. Suppress tick text when within 16px
-                of the live price tag so labels never collide on 1–2 bar charts. */}
-            {scale.ticks.map((tick, idx) => {
-              const lastY = last !== undefined ? scale.y(BigInt(last.c)) : null;
-              const collidesWithLast = lastY !== null && Math.abs(tick.y - lastY) < 16;
-              return (
-                <g key={`${idx}-${tick.value.toString()}`}>
-                  <line
-                    className={styles.grid}
-                    x1={PAD_L}
-                    x2={VIEW_W - PAD_R}
-                    y1={tick.y}
-                    y2={tick.y}
-                  />
-                  {!collidesWithLast && (
-                    <text className={styles.axisLabel} x={VIEW_W - PAD_R + 6} y={tick.y + 3}>
-                      {tick.label}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
-
-            {/* Volume, in the band below the price. Same x positions as the
-                candles, so a bar and its volume always line up. */}
-            {showVolume && shown.map((candle, index) => {
-              const geo = scale.barAt(index, shown.length);
-              const vol = scale.volumeHeight(BigInt(candle.v));
-              const rising = BigInt(candle.c) >= BigInt(candle.o);
-
-              return (
-                <rect
-                  key={`v${candle.t}`}
-                  className={rising ? styles.volUp : styles.volDown}
-                  x={geo.x}
-                  width={geo.w}
-                  y={VIEW_H - PAD_B - vol}
-                  height={vol}
-                />
-              );
-            })}
-
-            {/* Candles. Wick then body, so a doji's body still shows over its
-                own wick. */}
-            {shown.map((candle, index) => {
-              const geo = scale.barAt(index, shown.length);
-              const o = scale.y(BigInt(candle.o));
-              const c = scale.y(BigInt(candle.c));
-              const h = scale.y(BigInt(candle.h));
-              const l = scale.y(BigInt(candle.l));
-              const rising = BigInt(candle.c) >= BigInt(candle.o);
-
-              const top = Math.min(o, c);
-              // A flat bar would render as a zero-height rect and vanish; one
-              // pixel keeps it visible as the doji it is.
-              const height = Math.max(Math.abs(c - o), 1);
-
-              return (
-                <g key={candle.t} className={rising ? styles.up : styles.down}>
-                  <line
-                    className={styles.wick}
-                    x1={geo.x + geo.w / 2}
-                    x2={geo.x + geo.w / 2}
-                    y1={h}
-                    y2={l}
-                  />
-                  <rect className={styles.body} x={geo.x} width={geo.w} y={top} height={height} />
-                </g>
-              );
-            })}
-
-            {/* §57's graduation marker. A labelled rule, not a colour change:
-                the moment a market changed venue is a fact about the data. */}
-            {graduatedAtBucket !== undefined &&
-              (() => {
-                // An EXACT bucket match. `>=` would fall through to the next
-                // bar whenever the graduating bucket is absent from the series,
-                // which draws the marker beside the event rather than on it.
-                const index = shown.findIndex((candle) => candle.t === graduatedAtBucket);
-                if (index < 0) return null;
-                const geo = scale.barAt(index, shown.length);
-
-                return (
-                  <g>
-                    <line
-                      className={styles.graduation}
-                      x1={geo.x}
-                      x2={geo.x}
-                      y1={PAD_T}
-                      y2={VIEW_H - PAD_B}
-                    />
-                    <text className={styles.graduationLabel} x={geo.x + 4} y={PAD_T + 10}>
-                      Graduated
-                    </text>
-                  </g>
-                );
-              })()}
-
-            {/* Crosshair. Only the vertical rule: a horizontal one at the
-                pointer implies a price the pointer is not actually on. */}
-            {hover !== null && active !== undefined && (
-              <line
-                className={styles.crosshair}
-                x1={scale.barAt(hover, shown.length).x + scale.barAt(hover, shown.length).w / 2}
-                x2={scale.barAt(hover, shown.length).x + scale.barAt(hover, shown.length).w / 2}
-                y1={PAD_T}
-                y2={VIEW_H - PAD_B}
-              />
-            )}
-
-            {/* Last price, marked on the axis. */}
-            {last !== undefined && (
-              <g>
-                <line
-                  className={styles.lastLine}
-                  x1={PAD_L}
-                  x2={VIEW_W - PAD_R}
-                  y1={scale.y(BigInt(last.c))}
-                  y2={scale.y(BigInt(last.c))}
-                />
-                <text
-                  className={styles.lastLabel}
-                  x={VIEW_W - PAD_R + 6}
-                  y={scale.y(BigInt(last.c)) + 3}
-                >
-                  {formatCompactWad(BigInt(last.c))}
-                </text>
-              </g>
-            )}
-          </svg>
         )}
 
-        {/*
-          Tooltip in HTML rather than SVG text: it needs the design system's type
-          and spacing, and an SVG one would need every rule restated in
-          presentation attributes.
-        */}
-        {active !== undefined && (
-          <div className={styles.tooltip} role="status">
-            <span className={styles.tooltipTime}>{formatBucket(active.t, intervalSeconds)}</span>
-            <dl className={styles.tooltipRows}>
-              <Row label={mode === "PRICE" ? "O" : "MC O"} value={price(active.o, quoteDecimals)} />
-              <Row label="H" value={price(active.h, quoteDecimals)} />
-              <Row label="L" value={price(active.l, quoteDecimals)} />
-              <Row label="C" value={price(active.c, quoteDecimals)} />
-              <Row label="Vol" value={`${formatVolumeCompact(BigInt(active.v), quoteDecimals)} ${quoteSymbol}`} />
-              <Row label="Trades" value={String(active.n)} />
-            </dl>
+        {activeDisplay && (
+          <div className={styles.hudBar} role="status" aria-live="off">
+            <span className={styles.hudTime}>{activeDisplay.time}</span>
+            <span className={styles.hudPair}>
+              <span className={styles.hudKey}>{mode === "PRICE" ? "O" : "MC O"}</span>
+              <span className="num">{activeDisplay.o}</span>
+            </span>
+            <span className={styles.hudPair}>
+              <span className={styles.hudKey}>H</span>
+              <span className="num">{activeDisplay.h}</span>
+            </span>
+            <span className={styles.hudPair}>
+              <span className={styles.hudKey}>L</span>
+              <span className="num">{activeDisplay.l}</span>
+            </span>
+            <span className={styles.hudPair}>
+              <span className={styles.hudKey}>C</span>
+              <span
+                className="num"
+                style={{ color: activeDisplay.rising ? "var(--up)" : "var(--down)", fontWeight: 700 }}
+              >
+                {activeDisplay.c}
+              </span>
+            </span>
+            <span className={styles.hudPair}>
+              <span className={styles.hudKey}>Vol</span>
+              <span className="num">{activeDisplay.v}</span>
+            </span>
           </div>
         )}
       </div>
     </div>
   );
-}
-
-function Row({ label, value }: { label: string; value: string }): JSX.Element {
-  return (
-    <div className={styles.tooltipRow}>
-      <dt>{label}</dt>
-      <dd className="num">{value}</dd>
-    </div>
-  );
-}
-
-function price(raw: string, _decimals: number): string {
-  const value = BigInt(raw);
-  return formatQuoteFixed(value);
-}
-
-function formatCompactWad(raw: bigint): string {
-  const num = Number(formatUnits(raw, 18));
-  if (!Number.isFinite(num) || num === 0) return "0";
-  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
-  if (num >= 1_000) return `${(num / 1_000).toFixed(2)}K`;
-  if (num >= 1) return num.toFixed(3);
-  if (num >= 0.0001) return num.toFixed(5);
-  return num.toExponential(2);
-}
-
-function formatVolumeCompact(raw: bigint, decimals: number): string {
-  const num = Number(formatUnits(raw, decimals));
-  if (!Number.isFinite(num) || num === 0) return "0";
-  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
-  if (num >= 1_000) return `${(num / 1_000).toFixed(2)}K`;
-  if (num >= 1) return num.toFixed(2);
-  if (num >= 0.0001) return num.toFixed(4);
-  return "<0.0001";
-}
-
-/**
- * Bucket label.
- *
- * Fixed to UTC so the server and the browser agree: a locale-formatted time
- * differs between them and React reports a hydration mismatch. Coarse intervals
- * show the date, fine ones the time — a 1m chart labelled with dates is useless
- * and a 1D chart labelled with times is noise.
- */
-function formatBucket(bucket: number, intervalSeconds: number): string {
-  const date = new Date(bucket * 1000);
-
-  if (intervalSeconds >= 86_400) {
-    return date.toLocaleDateString("en-GB", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-      timeZone: "UTC",
-    });
-  }
-
-  return `${date.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  })} ${date.toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "UTC",
-  })} UTC`;
 }

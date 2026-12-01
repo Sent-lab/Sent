@@ -18,8 +18,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s-3);
-  padding: var(--s-3) var(--s-4);
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
   border-bottom: 1px solid var(--border);
 }
 
@@ -323,4 +324,42 @@
   background: var(--volt);
   border-color: var(--volt);
   font-weight: 600;
+}
+
+/* Inline TradingView-style OHLCV HUD strip at top-left of canvas */
+.hudBar {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: rgba(9, 11, 14, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(6px);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  pointer-events: none;
+  max-width: calc(100% - 80px);
+}
+
+.hudTime {
+  color: var(--text-dim);
+  font-size: 10.5px;
+}
+
+.hudPair {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--text);
+}
+
+.hudKey {
+  color: var(--text-dim);
+  font-size: 10px;
 }

@@ -29,6 +29,7 @@ import {
   zoomWindow,
   panWindow,
   isAtLiveEdge,
+  mergeLiveTradesIntoCandles,
   MIN_VISIBLE,
   type Candle,
 } from "../src/lib/chart-scale.ts";
@@ -415,6 +416,23 @@ section("Timeframes match what the API serves");
     served.every((seconds) => TIMEFRAMES.some((frame) => frame.seconds === seconds)),
   );
   check("they ascend", TIMEFRAMES.every((f, i) => i === 0 || f.seconds > TIMEFRAMES[i - 1]!.seconds));
+}
+
+section("Live WebSocket trades merge cleanly into active candles");
+
+{
+  const seed: Candle[] = [bar(300, 100n, 120n, 90n, 110n, 500n)];
+  const merged = mergeLiveTradesIntoCandles(
+    seed,
+    [
+      { timestamp: 325, priceWad: "140", quoteAmount: "200" },
+      { timestamp: 615, priceWad: "130", quoteAmount: "150" },
+    ],
+    300,
+  );
+  check("live trades open a contiguous new bucket", merged.length === 2);
+  check("same-bucket trade updates high, close, and volume", merged[0]?.h === "140" && merged[0]?.c === "140" && merged[0]?.v === "700");
+  check("next bucket opens at prior close (140) and lows at 130", merged[1]?.t === 600 && merged[1]?.o === "140" && merged[1]?.h === "140" && merged[1]?.l === "130" && merged[1]?.c === "130");
 }
 
 console.log(failures === 0 ? "\nchart: all checks passed" : `\nchart: ${failures} FAILED`);

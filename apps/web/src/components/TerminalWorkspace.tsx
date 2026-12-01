@@ -26,6 +26,7 @@ import {
   type VaultEventView,
 } from "../lib/api.ts";
 import { formatRelativeTime, truncateAddress, truncateHash } from "../lib/format.ts";
+import { mergeLiveTradesIntoCandles } from "../lib/chart-scale.ts";
 import { useLive } from "../lib/live.ts";
 import { parseTokenMetadata } from "../lib/metadata.ts";
 import { useWatchlist } from "../lib/watchlist.ts";
@@ -43,6 +44,7 @@ interface Props {
 }
 
 type BottomTab = "trades" | "vault" | "supply";
+type MobilePane = "trade" | "chart" | "activity";
 
 interface SupplySnapshot {
   readonly poolLocked: bigint;
@@ -174,6 +176,7 @@ export function TerminalWorkspace({
   const [nowSec, setNowSec] = useState<number | null>(null);
   const [avatarFailed, setAvatarFailed] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<BottomTab>("trades");
+  const [mobilePane, setMobilePane] = useState<MobilePane>("trade");
 
   // Vault ledger state (seeded from SSR, soft-refreshed when viewing the Vault tab)
   const [vaultEvents, setVaultEvents] = useState<readonly VaultEventView[]>(initialVaultEvents);
@@ -402,7 +405,19 @@ export function TerminalWorkspace({
     return merged.slice(0, 60);
   }, [live.messages, initialSwaps, market.poolId, market.token, market.currentTick]);
 
-  const chartCandles = useMemo(() => toChartCandles(candles), [candles]);
+  const chartCandles = useMemo(() => {
+    const base = toChartCandles(candles);
+    if (live.messages.length === 0) return base;
+    const initialHashes = new Set(initialSwaps.map((s) => s.txHash.toLowerCase()));
+    const freshLiveTrades = swaps
+      .filter((s) => !initialHashes.has(s.txHash.toLowerCase()))
+      .map((s) => ({
+        timestamp: s.timestamp,
+        priceWad: s.priceWad,
+        quoteAmount: s.quoteAmount,
+      }));
+    return mergeLiveTradesIntoCandles(base, freshLiveTrades, intervalSeconds);
+  }, [candles, swaps, initialSwaps, live.messages.length, intervalSeconds]);
 
   const rewardMeta = useMemo(() => findCuratedAsset(market.rewardToken), [market.rewardToken]);
   const rewardDecimals = rewardMeta?.decimals ?? market.quoteDecimals;
@@ -820,12 +835,37 @@ export function TerminalWorkspace({
         </div>
       </div>
 
+      {/* Mobile-only Sticky Pane Switcher (< 980px): immediate 1-tap Trade / Chart / Activity */}
+      <div className="terminal-mobile-tabs" role="tablist" aria-label="Terminal view">
+        {(
+          [
+            { id: "trade", label: "Trade & Vault" },
+            { id: "chart", label: "Chart" },
+            { id: "activity", label: "Activity" },
+          ] as const
+        ).map((tab) => {
+          const active = mobilePane === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setMobilePane(tab.id)}
+              className={active ? "terminal-mobile-tab-active mono" : "terminal-mobile-tab mono"}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
       {/* 4. Main .grid-terminal Split Layout */}
-      <div className="grid-terminal">
+      <div className="grid-terminal" data-mobile-pane={mobilePane}>
         {/* LEFT COLUMN: Interactive Chart + Institutional 3-Tab Ledger */}
-        <div style={{ display: "grid", gap: "18px", minWidth: 0 }}>
+        <div className="terminal-col-left" style={{ display: "grid", gap: "18px", minWidth: 0 }}>
           {/* Interactive Candlestick Chart Card */}
-          <section className="glass-card" style={{ padding: "18px", display: "grid", gap: "12px" }}>
+          <section className="glass-card terminal-pane-chart" style={{ padding: "18px", display: "grid", gap: "12px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                 <span className="eyebrow">
@@ -884,6 +924,7 @@ export function TerminalWorkspace({
                 candles={chartCandles}
                 quoteDecimals={market.quoteDecimals}
                 quoteSymbol={market.quoteSymbol}
+                quoteUsd={quoteUsd}
                 intervalSeconds={intervalSeconds}
                 onIntervalChange={handleIntervalChange}
                 venue={market.graduated ? "Pool" : "Curve"}
@@ -894,7 +935,7 @@ export function TerminalWorkspace({
           </section>
 
           {/* 3 Sleek Institutional Tabs Below Chart */}
-          <section className="glass-card" style={{ overflow: "hidden" }}>
+          <section className="glass-card terminal-pane-activity" style={{ overflow: "hidden" }}>
             <div
               style={{
                 padding: "12px 18px",
@@ -1258,7 +1299,7 @@ export function TerminalWorkspace({
         </div>
 
         {/* RIGHT COLUMN (Sticky): Swap Panel + Dividend Vault Card */}
-        <aside style={{ position: "sticky", top: "88px", display: "grid", gap: "16px" }}>
+        <aside className="terminal-pane-trade" style={{ position: "sticky", top: "88px", display: "grid", gap: "16px" }}>
           <SwapPanelV4 market={market} config={config} prices={prices} />
           <DividendClaimCard market={market} config={config} />
         </aside>
